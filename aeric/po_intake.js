@@ -5,7 +5,7 @@ let intakeResult = null;
 let intakeFile = null;
 let intakeSourceLabel = "manual entry";
 let intakeTimer = null;
-let intakeValidateSeq = 0;
+let intakeValidateSeq = 0;  
 
 // Scoped layout fixes kept in aeric/ (shared styles.css is locked): honour [hidden] on the empty state
 // and stop the wide line-item table from pushing the panel past the viewport.

@@ -79,6 +79,10 @@ def match_invoice(invoice: dict, po: dict | None, seen_numbers: set[str] | None 
     if abs(expected_tax - invoice.get("tax_amount", 0)) > TAX_TOLERANCE:
         flags.append({"level": "error", "message": f"Tax should be {expected_tax:.2f}, invoice shows {invoice.get('tax_amount', 0):.2f}"})
 
+    if invoice.get("language") == "vi":
+        from app.services import vietnamese  # Vietnam VAT rates and tax-code format, from prompts.yaml
+        flags.extend({"level": "warning", "message": m} for m in vietnamese.check(invoice))
+
     if any(f["level"] == "error" for f in flags):
         status = "mismatch"
     elif flags:

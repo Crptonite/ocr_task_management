@@ -4,7 +4,6 @@ DTW-7742,Invoice,Danang Textile Works,2026-10-23,2408.00,mismatch,USD
 TFF-5108,Invoice,Tuas Fasteners & Finishes,2026-10-25,2415.00,mismatch,SGD
 INV-0412-CLEAN-BIR-PNL-18,Invoice,Hanoi Hardwood Exports,2026-11-06,4818.00,matched,USD
 INV-0412-CLEAN-DRW-SL-45,Invoice,Hanoi Hardwood Exports,2026-11-06,1410.00,matched,USD
-INV-0418-CLEAN,Invoice,Danang Textile Works,2026-11-10,2160.00,matched,USD
 INV-QA123,Invoice,Spectra Pte Ltd,2026-11-10,179.85,mismatch,SGD
 INV-0412-CLEAN,Invoice,Hanoi Hardwood Exports,2026-11-11,6228.00,matched,USD
 INV-0412-CLEAN-BIR-PNL-18,Invoice,Hanoi Hardwood Exports,2026-11-11,4818.00,mismatch,USD
@@ -24,6 +23,12 @@ PO-2026-0141,Invoice,Seller name,2026-10-23,13300.00,mismatch,EUR
 INV-AUTO-20261114-001,Invoice,Nova Enterprises,2025-09-30,717.09,mismatch,SGD
 INV-0412-QTY-BIR-PNL-18,Invoice,Hanoi Hardwood Exports,2026-11-14,5299.80,mismatch,USD
 INV-AUTO-20261115-001,Invoice,Nova Enterprises,2025-09-30,717.09,mismatch,USD
+INV-AUTO-20261118-001,Invoice,Nova Enterprises,2025-09-30,717.09,mismatch,USD
+INV-2026-0412,Invoice,Nordic Craft Furniture Pte Ltd,2026-11-18,1471.50,review,SGD
+INV-AUTO-20261118-002,Invoice,Nova Enterprises,2025-09-30,717.09,mismatch,SGD
+INV-2026-0412,Invoice,Nordic Craft Furniture Pte Ltd,2026-11-18,1471.50,mismatch,SGD
+INV-0418-CLEAN,Invoice,Danang Textile Works,2026-11-10,2160.00,matched,USD
+INV-0418-CLEAN,Invoice,Danang Textile Works,2026-11-10,2160.00,mismatch,USD
 SO-24017,Sales order,Tampines Polyclinic IT,2026-10-21,11190.00,needs_attention,SGD
 PO-SP-0931,Purchase order,Ingram Micro Asia,2026-10-23,14040.00,ready,USD
 SO-24022,Sales order,Woodlands Logistics Pte Ltd,2026-10-26,3500.00,needs_attention,SGD

@@ -24,6 +24,7 @@ def reset() -> None:
     """(Re)load all mock data. Tests call this to start clean."""
     erp.clear()
     erp.update(_load("mock_erp.json"))
+    erp.setdefault("delivery_orders", [])  # shipping documents start empty
     orders.clear()
     orders.update(_load("mock_orders.json"))
     for i, order in enumerate(orders["orders"], start=1):

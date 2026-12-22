@@ -57,6 +57,22 @@ class SupplierInvoice(Record):
     auto_filled: Mapped[list[Any] | None] = mapped_column(JSON)
 
 
+class DeliveryOrder(Record):
+    """Shipping document for a matched supplier invoice; fees and lines are JSON."""
+    __tablename__ = "delivery_orders"
+
+    do_number: Mapped[str] = mapped_column(String, unique=True, index=True)
+    invoice_number: Mapped[str] = mapped_column(String, index=True)
+    po_number: Mapped[str | None]
+    shipper: Mapped[str | None]
+    issue_date: Mapped[str | None]
+    currency: Mapped[str | None]
+    shipping_total: Mapped[float | None]
+    status: Mapped[str | None]
+    lines: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    fees: Mapped[list[Any]] = mapped_column(JSON, default=list)
+
+
 # ---- Spectra: orders ----
 
 class CatalogItem(Record):

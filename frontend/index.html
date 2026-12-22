@@ -191,6 +191,7 @@
                   <th>Date</th>
                   <th class="num">Amount</th>
                   <th>Status</th>
+                  <th>Shipping</th>
                 </tr>
                 <tr class="filters">
                   <th><select data-col="Document" aria-label="Filter document"></select></th>
@@ -199,11 +200,12 @@
                   <th><select data-col="Date" aria-label="Filter date"></select></th>
                   <th><select data-col="Amount" aria-label="Filter amount"></select></th>
                   <th><select data-col="Status" aria-label="Filter status"></select></th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody id="document-rows">
                 <tr>
-                  <td colspan="6" class="muted">Loading…</td>
+                  <td colspan="7" class="muted">Loading…</td>
                 </tr>
               </tbody>
             </table>
@@ -378,6 +380,7 @@
               <label>Product <select id="pi-product" required></select></label>
               <label>Quantity <input type="number" id="pi-qty" min="1" step="1" required /></label>
               <label>Variant <select id="pi-variant"></select></label>
+              <label>Language <select id="pi-language"></select></label>
               <p class="muted" id="pi-hint"></p>
               <div class="actions">
                 <a class="btn btn-outline" id="pi-download">Download PDF</a>
@@ -392,15 +395,16 @@
               <h2>Upload an invoice</h2>
               <p class="muted">
                 PDF or scanned image, or scan the paper with your phone camera. Extraction runs on the server.
+                Vietnamese invoices (hóa đơn GTGT) are detected and translated to English.
                 Need a test receipt? <a href="/receipt-generator" class="text-link">Open the receipt generator</a>.
               </p>
             </div>
 
             <form class="dropzone" data-upload="/api/invoices/upload">
-              <input type="file" id="invoice-file" name="file" accept=".pdf,image/jpeg,image/png,image/webp" />
+              <input type="file" id="invoice-file" name="file" accept=".pdf,.zip,image/jpeg,image/png,image/webp" multiple />
 
               <label for="invoice-file">
-                <strong>Choose a file</strong> or drag it here
+                <strong>Choose files</strong> or drag them here (several files or a .zip runs a batch)
               </label>
 
               <div class="dropzone-actions">
