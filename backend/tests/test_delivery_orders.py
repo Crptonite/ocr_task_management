@@ -117,3 +117,53 @@ def test_batch_upload_opens_a_zip_of_mixed_documents():
     assert body["summary"] == {"files": 3, "matched": 2, "skipped": 1}
     bad = client.post("/api/invoices/upload-batch", files=[("files", ("x.zip", b"PK\x03\x04broken", "application/zip"))]).json()
     assert bad["results"][0]["status"] == "error"
+
+
+# ---- created automatically when the Order Queue approves a sales order ----
+
+def _ready(kind: str) -> dict:
+    """A new order that passes validation (none of the seeded sales orders do)."""
+    res = client.post("/api/orders", json={
+        "order_number": f"{'SO' if kind == 'sales' else 'PO'}-AUTO-1", "type": kind,
+        "counterparty": "Tampines Polyclinic IT", "order_date": "2026-12-20", "delivery_date": "2027-01-05",
+        "currency": "SGD",
+        "lines": [{"sku": "LAP-TP-X1", "description": "ThinkPad X1 Carbon Gen 12", "quantity": 2, "unit_price": 2150}],
+    })
+    assert res.status_code == 201 and res.json()["validation"]["status"] == "ready", res.text
+    return res.json()
+
+
+def test_approving_a_sales_order_creates_its_delivery_order():
+    order = _ready("sales")
+    approved = client.post(f"/api/orders/{order['id']}/approve", json={"approved_by": "Tester"}).json()
+    number = approved["delivery_order"]["do_number"]
+    do = client.get(f"/api/delivery-orders/{number}").json()
+    assert do["order_id"] == order["id"] and do["source"] == "order"
+    assert do["consignee"] == order["counterparty"] and do["po_number"] == order["order_number"]
+    assert do["invoice_number"] == approved["invoice"]["invoice_number"]
+    assert [l["qty"] for l in do["lines"]] == [l["quantity"] for l in order["lines"]]
+    if order.get("delivery_date"):
+        assert do["eta"] == order["delivery_date"]
+    assert "DELIVERY ORDER" in pdf_text(client.get(f"/api/delivery-orders/{number}/pdf").content)
+    rows = {r["Document"]: r for r in client.get("/api/documents").json()}
+    assert rows[number]["Type"] == "Delivery order"
+
+
+def test_approving_a_purchase_order_creates_no_delivery_order():
+    order = next(o for o in client.get("/api/orders").json() if o["type"] == "purchase")
+    assert order["validation"]["status"] == "ready"
+    assert client.post(f"/api/orders/{order['id']}/approve").json()["delivery_order"] is None
+    assert client.get("/api/delivery-orders").json() == []
+
+
+def test_reopening_or_deleting_the_order_withdraws_its_delivery_order():
+    order = _ready("sales")
+    client.post(f"/api/orders/{order['id']}/approve")
+    reopened = client.patch(f"/api/orders/{order['id']}", json={"status": "extracted", "updated_by": "Tester"})
+    assert reopened.status_code == 200 and reopened.json()["delivery_order"] is None
+    assert client.get("/api/delivery-orders").json() == []
+
+    client.post(f"/api/orders/{order['id']}/approve")
+    assert len(client.get("/api/delivery-orders").json()) == 1
+    assert client.delete(f"/api/orders/{order['id']}").status_code in (200, 204)
+    assert client.get("/api/delivery-orders").json() == []

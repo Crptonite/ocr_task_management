@@ -41,6 +41,7 @@
     </div>
     <nav>
       <a href="#orders" data-tab="orders">Orders</a>
+      <a href="#delivery" data-tab="delivery">Delivery</a>
       <a href="#invoices" data-tab="invoices">Invoices</a>
       <a href="#planning" data-tab="planning">Planning</a>
       <a href="#projects" data-tab="projects">Projects</a>
@@ -80,6 +81,20 @@
               <a href="#orders/intake" class="sb-child active" data-nav="orders" data-section="ord-intake">PO Intake &amp; Validation</a>
               <a href="#orders/queue" class="sb-child" data-nav="orders" data-section="ord-queue">Order Queue</a>
               <a href="#orders/bridge" class="sb-child" data-nav="orders" data-section="ord-bridge">SG–VN ERP Bridge</a>
+            </div>
+          </div>
+          <div class="sb-group" data-group="delivery">
+            <div class="sb-parent-row">
+              <a href="#delivery" class="sb-parent" data-tab="delivery">Delivery Orders</a>
+              <button type="button" class="sb-chev" data-toggle-group="delivery" aria-label="Expand Delivery Orders"
+                aria-expanded="false">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <path d="M4 6l4 4 4-4" />
+                </svg>
+              </button>
+            </div>
+            <div class="sb-children">
+              <a href="#delivery/all" class="sb-child" data-nav="delivery" data-section="do-all">All Delivery Orders</a>
             </div>
           </div>
         </div>
@@ -671,6 +686,44 @@
             </div>
 
             <div class="bridge-catalog-drawer" id="bridge-catalog-drawer" hidden></div>
+          </section>
+        </div>
+
+        <!-- Delivery orders: created when the Order Queue approves a sales order, or from a matched invoice -->
+        <div class="view" data-view="delivery" hidden>
+          <section class="stats">
+            <div><span class="stat-num" data-stat="do-total">–</span><span class="stat-label">Delivery orders</span></div>
+            <div><span class="stat-num" data-stat="do-orders">–</span><span class="stat-label">From approved sales orders</span></div>
+            <div><span class="stat-num" data-stat="do-invoices">–</span><span class="stat-label">From matched invoices</span></div>
+            <div><span class="stat-num" data-stat="do-due">–</span><span class="stat-label">Due in 7 days</span></div>
+          </section>
+
+          <section class="block" id="do-all">
+            <div class="block-head">
+              <h2>Delivery orders</h2>
+              <p class="muted">Approving a sales order in the Order Queue creates its delivery order here. Reopening or
+                deleting the order withdraws it. Download the delivery order on its own or the full shipping pack.</p>
+            </div>
+            <table class="table" id="delivery-table">
+              <thead>
+                <tr>
+                  <th>DO</th>
+                  <th>Order / invoice</th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th>Issued</th>
+                  <th>ETA</th>
+                  <th class="num">Goods</th>
+                  <th class="num">Shipping</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="delivery-rows">
+                <tr>
+                  <td colspan="9" class="muted">Loading…</td>
+                </tr>
+              </tbody>
+            </table>
           </section>
         </div>
 

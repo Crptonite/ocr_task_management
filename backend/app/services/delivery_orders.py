@@ -151,3 +151,37 @@ def render_pdf(do: dict) -> bytes:
         + ("Tài liệu thử nghiệm / Generated test document." if bi else "Generated test document.")
     pdf.multi_cell(0, 4, t(note))
     return bytes(pdf.output())
+
+
+def build_for_order(order: dict, existing: list[dict], today: date | None = None) -> dict:
+    """The delivery order made when a sales order is approved in the Order Queue.
+
+    Same document as for a matched invoice, but the seller ships to the order's customer.
+    """
+    cfg = config.section("shipping")
+    seller = cfg.get("seller", "Spectra Pte Ltd")
+    customer = (order.get("counterparty") or "").strip() or "Customer"
+    reference = order.get("order_number") or order["id"]
+    invoice = {
+        "invoice_number": (order.get("invoice") or {}).get("invoice_number") or f"INV-{reference}",
+        "po_number": reference,
+        "supplier": seller,
+        "currency": order.get("currency") or "SGD",
+        "lines": [{"sku": l.get("sku"), "description": l.get("description"),
+                   "qty": l.get("quantity") or 0, "unit_price": l.get("unit_price") or 0}
+                  for l in order.get("lines", [])],
+        "tax_amount": 0,
+    }
+    do = build(invoice, existing, today)
+    do.update({
+        "consignee": customer,
+        "port_en": cfg.get("seller_port_en", f"{seller} warehouse, Singapore"),
+        "destination_en": customer,
+        "destination_vi": None,
+        "incoterm": f"DAP {customer}",
+        "order_id": order["id"],
+        "source": "order",
+    })
+    if order.get("delivery_date"):
+        do["eta"] = order["delivery_date"]
+    return do

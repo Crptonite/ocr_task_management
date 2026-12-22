@@ -310,6 +310,11 @@ const HERO = {
     title: "Orders in.<br />Clean records out.",
     lede: "Purchase and sales orders are extracted from documents, validated line by line and exported for ERP entry.",
   },
+  delivery: {
+    eyebrow: "Spectra · Delivery Orders",
+    title: "Approved orders,<br />ready to ship.",
+    lede: "Every approved sales order gets a delivery order with its shipping fees. Download it alone or as a full shipping pack.",
+  },
   projects: {
     eyebrow: "EM Services · Project Tracker",
     title: "Every project,<br />every task,<br />one board.",
@@ -326,6 +331,7 @@ const SECTION_ROUTES = {
   "orders/queue": { tab: "orders", section: "ord-queue" },
   "orders/bridge": { tab: "orders", section: "ord-bridge" },
   "documents/all": { tab: "documents", section: "doc-all" },
+  "delivery/all": { tab: "delivery", section: "do-all" },
   "invoices/queue": { tab: "invoices", section: "inv-queue" },
   "invoices/three-way-match": { tab: "invoices", section: "inv-3way" },
   "invoices/pos": { tab: "invoices", section: "inv-pos" },
@@ -340,6 +346,7 @@ const SECTION_ROUTES = {
 const DEFAULT_SECTION = {
   orders: "ord-intake",
   documents: "doc-all",
+  delivery: "do-all",
   invoices: "inv-queue",
   projects: "prj-list",
   planning: "pln-build",
@@ -389,7 +396,7 @@ function showTab(scrollToSection = false) {
   const done = () => {
     if (scrollToSection && location.hash.includes("/")) focusSection(section);
   };
-  if (!loaded[tab] || tab === "documents") {  // documents change from other tabs, so always refetch
+  if (!loaded[tab] || tab === "documents" || tab === "delivery") {  // these change from other tabs, so always refetch
     loaded[tab] = true;
     LOADERS[tab]()
       .then(done)
@@ -507,6 +514,49 @@ async function loadDocuments() {
   documents = await api("/api/documents");
   renderDocuments();
 }
+
+/* ---------- Delivery orders ---------- */
+
+let deliveryOrders = [];
+let highlightDo = null;
+
+async function loadDelivery() {
+  deliveryOrders = await api("/api/delivery-orders");
+  const soon = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  setStat("do-total", deliveryOrders.length);
+  setStat("do-orders", deliveryOrders.filter((d) => d.source === "order").length);
+  setStat("do-invoices", deliveryOrders.filter((d) => d.source !== "order").length);
+  setStat("do-due", deliveryOrders.filter((d) => d.eta && d.eta >= today && d.eta <= soon).length);
+  $("#delivery-rows").innerHTML = deliveryOrders.length
+    ? deliveryOrders.map((d) => `<tr data-do="${esc(d.do_number)}"${d.do_number === highlightDo ? ' class="active"' : ""}>
+        <td><strong>${esc(d.do_number)}</strong></td>
+        <td>${esc(d.source === "order" ? d.po_number : d.invoice_number)}<br /><span class="muted">${d.source === "order" ? "Sales order" : `Invoice · PO ${esc(d.po_number || "—")}`}</span></td>
+        <td>${esc(d.shipper)}</td><td>${esc(d.consignee)}</td>
+        <td>${esc(d.issue_date || "—")}</td><td>${esc(d.eta || "—")}</td>
+        <td class="num">${money(d.goods_value, d.currency)}</td><td class="num">${money(d.shipping_total, d.currency)}</td>
+        <td><div class="actions" style="flex-wrap:nowrap">
+          <button type="button" class="btn btn-outline btn-sm" data-do-pdf="${esc(d.do_number)}">PDF</button>
+          <button type="button" class="btn btn-outline btn-sm" data-do-pack="${esc(d.do_number)}">Pack (ZIP)</button></div></td></tr>`).join("")
+    : `<tr><td colspan="9" class="muted">No delivery orders yet. Approving a sales order in the Order Queue creates one here.</td></tr>`;
+  if (highlightDo) $(`[data-do="${CSS.escape(highlightDo)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  highlightDo = null;
+}
+
+$("#delivery-rows")?.addEventListener("click", (e) => {
+  const pdf = e.target.closest("[data-do-pdf]");
+  if (pdf) {
+    const n = pdf.dataset.doPdf;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pdf`, `delivery order ${n}`);
+    return;
+  }
+  const pack = e.target.closest("[data-do-pack]");
+  if (pack) {
+    const n = pack.dataset.doPack;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pack.zip`,
+      `shipping pack for ${n} (delivery order, bill of lading, forwarding instruction, packing list, commercial invoice)`);
+  }
+});
 
 /* ---------- Koda: invoices ---------- */
 
@@ -869,7 +919,9 @@ function renderOrderDetail(o) {
           <button class="btn btn-outline btn-sm" id="reject-cancel">Cancel</button></div>
       </div>` : orderLocked(o) ? `<p class="muted" style="margin-top:1rem">${esc(orderLocked(o))}</p>${o.status === "approved" || o.status === "exported" ? `<div class="actions"><button type="button" class="btn btn-accent btn-sm" id="open-in-bridge">Open in SG–VN ERP Bridge →</button>${o.invoice ? `<button type="button" class="btn btn-outline btn-sm" id="open-in-inv-queue">Open in Invoice Queue →</button>` : ""}</div>` : ""}`
       : `<div class="actions"><button class="btn btn-outline" id="edit-order">Edit order / status</button>${o.status === "approved" ? `<button type="button" class="btn btn-accent btn-sm" id="open-in-bridge">Open in SG–VN ERP Bridge →</button>${o.invoice ? `<button type="button" class="btn btn-outline btn-sm" id="open-in-inv-queue">Open in Invoice Queue →</button>` : ""}` : ""}</div>`}
-    ${o.updated_at ? `<p class="muted" style="margin-top:.6rem;font-size:.8rem">Last edited by ${esc(o.updated_by)} · ${esc(fmtTime(o.updated_at))}</p>` : ""}`;
+    ${o.updated_at ? `<p class="muted" style="margin-top:.6rem;font-size:.8rem">Last edited by ${esc(o.updated_by)} · ${esc(fmtTime(o.updated_at))}</p>` : ""}
+    ${o.delivery_order ? `<p class="muted" style="margin-top:.6rem">Delivery order <a href="#delivery/all" data-open-do="${esc(o.delivery_order.do_number)}">${esc(o.delivery_order.do_number)}</a> · ${esc(label(o.delivery_order.status))}</p>` : ""}`;
+  $("[data-open-do]", $("#order-detail"))?.addEventListener("click", (e) => (highlightDo = e.currentTarget.dataset.openDo));
   $("#edit-order")?.addEventListener("click", () => renderOrderForm(o));
   $("#open-in-bridge")?.addEventListener("click", async () => {
     if (typeof selectedBridgeId !== "undefined") selectedBridgeId = o.id;
@@ -889,7 +941,8 @@ function renderOrderDetail(o) {
     const ok = await confirmModal({
       eyebrow: "Approve Transaction",
       title: `Approve ${o.order_number || o.id}?`,
-      message: `${o.transaction_id} will be marked Approved by ${by} and moved to the Review queue on the Invoices tab.`,
+      message: `${o.transaction_id} will be marked Approved by ${by} and moved to the Review queue on the Invoices tab.` +
+        (o.type === "sales" ? " A delivery order is created on the Delivery Orders page." : ""),
       confirmText: "Approve",
     });
     if (!ok) return;
@@ -1699,5 +1752,5 @@ $$("form[data-upload]").forEach((form) => {
 });
 
 // Init
-const LOADERS = { documents: loadDocuments, invoices: loadInvoices, orders: loadOrders, projects: loadProjects, planning: loadPlanning };
+const LOADERS = { documents: loadDocuments, invoices: loadInvoices, orders: loadOrders, delivery: loadDelivery, projects: loadProjects, planning: loadPlanning };
 showTab(true);

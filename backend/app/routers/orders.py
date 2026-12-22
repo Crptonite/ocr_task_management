@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app import store
 from app.ai.extractor import extract_order
-from app.services import documents
+from app.services import delivery_orders, documents
 from app.services.invoice_queue import new_invoice_draft, now_iso, transaction_id
 from app.services.orders import koda_entry, orders_to_csv, validate_order
 
@@ -57,7 +57,24 @@ class RejectIn(BaseModel):
 
 
 def with_validation(order: dict) -> dict:
-    return {**order, "validation": validate_order(order, store.orders["catalog"], store.orders["orders"])}
+    do = delivery_order_for(order)
+    return {**order, "validation": validate_order(order, store.orders["catalog"], store.orders["orders"]),
+            "delivery_order": {"do_number": do["do_number"], "status": do["status"]} if do else None}
+
+
+def _delivery_orders() -> list[dict]:
+    return store.erp.setdefault("delivery_orders", [])
+
+
+def delivery_order_for(order: dict) -> dict | None:
+    return next((d for d in _delivery_orders() if d.get("order_id") == order["id"]), None)
+
+
+def release_delivery_order(order: dict) -> None:
+    """Reopening or deleting an order withdraws the delivery order its approval created."""
+    do = delivery_order_for(order)
+    if do:
+        _delivery_orders().remove(do)
 
 
 def find_order(order_id: str) -> dict:
@@ -117,6 +134,8 @@ def do_approve(order: dict, by: str) -> None:
     order["status"] = "approved"
     order["approval"] = {"decision": "approved", "by": by, "at": now_iso()}
     order["invoice"] = new_invoice_draft(order, store.orders["catalog"])  # joins the Review Invoice Queue
+    if order.get("type") == "sales" and not delivery_order_for(order):  # goods go out to the customer
+        _delivery_orders().append(delivery_orders.build_for_order(order, _delivery_orders()))
     log_status(order, "approved", by)
     documents.sync_csv()
 
@@ -138,6 +157,7 @@ def do_reopen(order: dict, by: str) -> None:
         raise HTTPException(status_code=409, detail="Order was already exported to the ERP")
     if order.get("invoice", {}).get("status") == "generated":
         raise HTTPException(status_code=409, detail="Its invoice was already generated")
+    release_delivery_order(order)
     order["status"] = "extracted"
     order.pop("approval", None)
     order.pop("invoice", None)  # a fresh draft is made from the edited lines on re-approval
@@ -237,7 +257,9 @@ def update_order(order_id: str, body: OrderPatch):
 
 @router.delete("/orders/{order_id}", status_code=204)
 def delete_order(order_id: str):
-    store.orders["orders"].remove(find_order(order_id))
+    order = find_order(order_id)
+    release_delivery_order(order)
+    store.orders["orders"].remove(order)
     documents.sync_csv()
 
 
