@@ -313,7 +313,7 @@ const HERO = {
   delivery: {
     eyebrow: "Spectra · Delivery Orders",
     title: "Approved orders,<br />ready to ship.",
-    lede: "Every approved sales order gets a delivery order with its shipping fees. Download it alone or as a full shipping pack.",
+    lede: "Every approved sales order and every invoice that matches its purchase order gets a delivery order with its shipping fees.",
   },
   projects: {
     eyebrow: "EM Services · Project Tracker",
@@ -440,7 +440,7 @@ function renderDocuments() {
     : `<tr><td colspan="7" class="muted">No documents match.</td></tr>`;
 }
 
-// Delivery orders: created by hand, and only for invoices whose 2-way match is "matched".
+// Delivery orders: made automatically once an invoice matches its PO. The button re-creates a deleted one.
 function shippingCell(d) {
   if (d.Type === "Delivery order") {
     return `<button type="button" class="btn btn-outline btn-sm" data-do-pdf="${esc(d.Document)}">PDF</button>
@@ -817,6 +817,7 @@ async function afterInvoiceUpload(result) {
     const filled = (result.invoice.auto_filled || []).map(label);
     out.textContent = `${result.invoice.invoice_number} read from ${result.draft?.source_file || "document"} and added to the review queue (${result.invoice.match?.status || "pending"}).` +
       (filled.length ? ` Auto-filled: ${filled.join(", ")}.` : "") +
+      (result.delivery_order ? ` It matches its purchase order, so delivery order ${result.delivery_order} was created.` : "") +
       (result.saved
         ? " PDF and details saved to the database."
         : result.storage_error

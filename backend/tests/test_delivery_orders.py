@@ -167,3 +167,30 @@ def test_reopening_or_deleting_the_order_withdraws_its_delivery_order():
     assert len(client.get("/api/delivery-orders").json()) == 1
     assert client.delete(f"/api/orders/{order['id']}").status_code in (200, 204)
     assert client.get("/api/delivery-orders").json() == []
+
+
+# ---- created automatically when an invoice matches its purchase order ----
+
+def test_uploading_an_invoice_that_matches_its_po_creates_its_delivery_order():
+    pdf = client.get("/api/purchase-orders/PO-2026-0421/invoice.pdf").content
+    body = client.post("/api/invoices/upload", files={"file": ("t.pdf", pdf, "application/pdf")}).json()
+    inv = body["invoice"]
+    assert inv["match"]["status"] == "matched" and body["delivery_order"]
+    do = client.get(f"/api/delivery-orders/{body['delivery_order']}").json()
+    assert do["invoice_number"] == inv["invoice_number"] and do["po_number"] == "PO-2026-0421"
+    assert do["source"] == "invoice"
+
+    assert client.delete(f"/api/invoices/{inv['invoice_number']}").status_code == 204
+    assert client.get(f"/api/delivery-orders/{body['delivery_order']}").status_code == 404
+
+
+def test_sync_ships_only_matched_invoices_and_keeps_order_delivery_orders():
+    from app.routers.invoices import sync_delivery_orders
+    order = _ready("sales")
+    client.post(f"/api/orders/{order['id']}/approve")
+    created = sync_delivery_orders()
+    dos = client.get("/api/delivery-orders").json()
+    by_invoice = {d["invoice_number"]: d for d in dos if d.get("source") == "invoice"}
+    assert set(by_invoice) == {"HHE-30551"} and created == [by_invoice["HHE-30551"]["do_number"]]
+    assert any(d.get("order_id") == order["id"] for d in dos)
+    assert sync_delivery_orders() == []  # nothing new the second time

@@ -5,7 +5,7 @@ from fastapi.responses import RedirectResponse, Response
 from app import store
 from app.ai.extractor import extract_invoice
 from app.services.invoice_pdf import LANGUAGES, VARIANTS, invoice_from_po, render_invoice_pdf
-from app.services import autofill, documents, supabase_store
+from app.services import autofill, delivery_orders, documents, supabase_store
 from app.services.matching import match_invoice
 
 router = APIRouter(prefix="/api", tags=["invoices (Koda)"])
@@ -29,6 +29,27 @@ def list_invoices():
         total = result.get("subtotal", 0) + inv.get("tax_amount", 0)
         results.append({**inv, "total": round(total, 2), "match": result})
     return results
+
+
+def sync_delivery_orders() -> list[str]:
+    """An invoice that matches its purchase order goes straight to a delivery order.
+
+    Creates one for every matched invoice that has none, and withdraws an invoice's delivery
+    order once the invoice is deleted or no longer matched. Delivery orders made from approved
+    sales orders are left alone. Returns the numbers created.
+    """
+    dos = store.erp.setdefault("delivery_orders", [])
+    invoices = list_invoices()
+    matched = {i["invoice_number"]: i for i in invoices if i["match"]["status"] == "matched"}
+    dos[:] = [d for d in dos if d.get("source") == "order" or d["invoice_number"] in matched]
+    shipped = {d["invoice_number"] for d in dos if d.get("source") != "order"}
+    created = []
+    for number, inv in matched.items():
+        if number not in shipped:
+            do = delivery_orders.build(inv, dos) | {"source": "invoice"}
+            dos.append(do)
+            created.append(do["do_number"])
+    return created
 
 
 @router.get("/invoices/{invoice_number}")
@@ -201,8 +222,12 @@ def ingest(filename: str, content: bytes) -> dict:
                 except Exception:
                     pass
     store.erp["invoices"].append(record)
+    sync_delivery_orders()
     documents.sync_csv()
-    return {"draft": draft, "invoice": list_invoices()[-1], "saved": saved, "storage_error": storage_error}
+    invoice = list_invoices()[-1]
+    do = next((d["do_number"] for d in store.erp["delivery_orders"]
+               if d.get("source") != "order" and d["invoice_number"] == invoice["invoice_number"]), None)
+    return {"draft": draft, "invoice": invoice, "delivery_order": do, "saved": saved, "storage_error": storage_error}
 
 
 @router.get("/invoices/{invoice_number}/file")
@@ -227,6 +252,7 @@ def delete_invoice(invoice_number: str):
         raise HTTPException(status_code=404, detail="Invoice not found")
     invoices.remove(match)
     autofill.remove_po_for(match)
+    sync_delivery_orders()  # its delivery order goes; a duplicate it blocked may now match and ship
     documents.sync_csv()
     if supabase_store.enabled() and (match.get("file_path") or match.get("source_file")):
         try:

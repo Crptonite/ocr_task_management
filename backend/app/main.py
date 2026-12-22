@@ -36,6 +36,9 @@ async def lifespan(_: FastAPI):
             store.erp["invoices"].extend(loaded)
         except Exception as exc:
             print(f"Supabase invoices not loaded: {exc}")
+    created = invoices.sync_delivery_orders()  # matched invoices already in the database
+    if created:
+        print(f"Delivery orders created for matched invoices: {', '.join(created)}")
     database.persist()
     documents_service.sync_csv()
     yield

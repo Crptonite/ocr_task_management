@@ -29,6 +29,11 @@ INV-AUTO-20261118-002,Invoice,Nova Enterprises,2025-09-30,717.09,mismatch,SGD
 INV-2026-0412,Invoice,Nordic Craft Furniture Pte Ltd,2026-11-18,1471.50,mismatch,SGD
 INV-0418-CLEAN,Invoice,Danang Textile Works,2026-11-10,2160.00,matched,USD
 INV-0418-CLEAN,Invoice,Danang Textile Works,2026-11-10,2160.00,mismatch,USD
+DO-2026-0001,Delivery order,Hanoi Hardwood Exports,2026-12-22,285.52,issued,USD
+DO-2026-0002,Delivery order,Hanoi Hardwood Exports,2026-12-22,238.99,issued,USD
+DO-2026-0003,Delivery order,Hanoi Hardwood Exports,2026-12-22,210.00,issued,USD
+DO-2026-0004,Delivery order,Hanoi Hardwood Exports,2026-12-22,285.52,issued,USD
+DO-2026-0005,Delivery order,Danang Textile Works,2026-12-22,210.00,issued,USD
 SO-24017,Sales order,Tampines Polyclinic IT,2026-10-21,11190.00,needs_attention,SGD
 PO-SP-0931,Purchase order,Ingram Micro Asia,2026-10-23,14040.00,ready,USD
 SO-24022,Sales order,Woodlands Logistics Pte Ltd,2026-10-26,3500.00,needs_attention,SGD

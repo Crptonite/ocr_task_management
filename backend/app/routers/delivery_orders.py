@@ -1,4 +1,5 @@
-"""Delivery orders (shipping documents), created by hand from matched invoices in All Documents."""
+"""Delivery orders (shipping documents). Made automatically when an invoice matches its PO or a sales
+order is approved; the POST below re-creates one that was deleted."""
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
@@ -35,7 +36,7 @@ def create_delivery_order(invoice_number: str):
     existing = next((d for d in _all() if d["invoice_number"] == invoice_number), None)
     if existing:
         return existing
-    do = delivery_orders.build(invoice, _all())
+    do = delivery_orders.build(invoice, _all()) | {"source": "invoice"}
     _all().append(do)
     documents.sync_csv()
     return do
