@@ -3,18 +3,10 @@ uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 pytest>=8.0
 httpx>=0.27
-fpdf2>=2.8
+fpdf
 pypdf>=5.0
 openai>=1.60
 python-dotenv>=1.0
 sqlalchemy>=2.0.36
 psycopg[binary]>=3.2
-<<<<<<< HEAD
-pytesseract>=0.3.10
-pdf2image>=1.17
-pillow>=10.0
-pdfplumber>=0.11
-anthropic>=0.40
-=======
 pyyaml>=6.0
->>>>>>> f27f2ad (Implement OCR enhancements and delivery order processing)

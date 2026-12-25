@@ -41,8 +41,9 @@ def sync_delivery_orders() -> list[str]:
     dos = store.erp.setdefault("delivery_orders", [])
     invoices = list_invoices()
     matched = {i["invoice_number"]: i for i in invoices if i["match"]["status"] == "matched"}
-    dos[:] = [d for d in dos if d.get("source") == "order" or d["invoice_number"] in matched]
-    shipped = {d["invoice_number"] for d in dos if d.get("source") != "order"}
+    manual = ("order", "generator")  # made from a sales order or a generated invoice: not tied to matching
+    dos[:] = [d for d in dos if d.get("source") in manual or d["invoice_number"] in matched]
+    shipped = {d["invoice_number"] for d in dos if d.get("source") not in manual}
     created = []
     for number, inv in matched.items():
         if number not in shipped:

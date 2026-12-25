@@ -27,6 +27,14 @@ def test_pdf_contains_details():
         assert s in text
 
 
+def test_pdf_shows_item_sku():
+    payload = {**PAYLOAD, "items": [{"sku": "KD-CH-2047", "description": "Ashby oak dining chair", "quantity": 4, "unit_price": 145.0}]}
+    r = client.post("/api/invoice-generator/pdf", json=payload)
+    assert r.status_code == 200
+    text = PdfReader(BytesIO(r.content)).pages[0].extract_text()
+    assert "KD-CH-2047" in text and "SKU" in text
+
+
 def test_rejects_empty_items():
     assert client.post("/api/invoice-generator/pdf", json={**PAYLOAD, "items": []}).status_code == 422
 
