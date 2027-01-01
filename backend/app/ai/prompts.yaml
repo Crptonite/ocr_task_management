@@ -1,0 +1,141 @@
+# Extraction prompts, Vietnamese-language rules and shipping fees.
+#
+# Owner: Lucas (OCR & AI). Edit this file to change how documents are read without touching code.
+# It is re-read when it changes, so a running server picks up edits on the next upload.
+# Set PROMPTS_FILE to point the backend at a different copy (e.g. per customer).
+
+prompts:
+  invoice: >-
+    You extract data from supplier invoices for an accounts-payable team. Copy values exactly as printed;
+    use null for anything not on the document. Never invent line items. Dates are YYYY-MM-DD,
+    currency is an ISO 4217 code, tax_rate is a fraction (0.09 for 9%).
+
+  # Used instead of `invoice` when the document is in Vietnamese (hoa don GTGT).
+  vietnamese_invoice: >-
+    You extract data from Vietnamese VAT invoices (hoa don gia tri gia tang) for an English-speaking
+    accounts-payable team. Read the Vietnamese labels: "So hoa don" is the invoice number, "Ngay ... thang
+    ... nam ..." is the invoice date, "Don dat hang" / "So PO" is the purchase order reference, "Loai tien"
+    is the currency, "Thue suat GTGT" is the VAT rate and "Tien thue GTGT" the VAT amount.
+    Vietnamese numbers use "." for thousands and "," for decimals: 1.234,50 means 1234.50.
+    Translate every line description and the seller name into English; keep SKUs, codes and numbers exactly
+    as printed. Use null for anything not on the document and never invent line items. Dates are YYYY-MM-DD,
+    currency is an ISO 4217 code, tax_rate is a fraction (0.10 for 10%).
+
+  order: >-
+    You extract customer purchase orders for ERP data entry. Copy values exactly as printed;
+    use null for anything not on the document. Never invent line items. Dates are YYYY-MM-DD,
+    currency is an ISO 4217 code. counterparty is the customer who placed the order.
+
+vietnamese:
+  # Header regexes run on the text with accents removed ("Số hóa đơn" -> "So hoa don"),
+  # so they match both a real Vietnamese PDF and one printed without diacritics.
+  patterns:
+    invoice_number: 'So\s*hoa\s*don\s*(?:\(Invoice\s*No\.?\))?\s*:?\s*([A-Z0-9][A-Z0-9-]+)'
+    invoice_date: 'Ngay\s+(\d{1,2})\s+thang\s+(\d{1,2})\s+nam\s+(\d{4})'
+    po_number: '(?:Don\s*dat\s*hang|So\s*PO)\s*(?:\(PO\s*Ref\.?\))?\s*:?\s*(PO-[A-Z0-9-]+)'
+    currency: 'Loai\s*tien\s*(?:\(Currency\))?\s*:?\s*([A-Z]{3})\b'
+    tax_code: 'Ma\s*so\s*thue\s*(?:\(Tax\s*code\))?\s*:?\s*([0-9][0-9-]{9,13})'
+    tax: 'Thue\s*(?:suat\s*)?GTGT\s*\((\d+(?:[.,]\d+)?)%\)\s*:?\s*([\d.]+,\d{2})'
+  # Words that mark a document as Vietnamese (accents removed, lowercase).
+  markers: ['hoa don', 'gia tri gia tang', 'so hoa don', 'thue gtgt', 'thanh tien', 'don gia']
+  # Vietnam VAT rates (Law on VAT): 0% exports, 5%, 8% (temporary reduction), 10% standard.
+  vat_rates: [0, 0.05, 0.08, 0.10]
+  # Mã số thuế: 10 digits, or 10 digits + "-" + 3 for a branch.
+  tax_code_format: '^\d{10}(-\d{3})?$'
+
+  labels:  # printed on generated Vietnamese invoices
+    title: 'HÓA ĐƠN GIÁ TRỊ GIA TĂNG'
+    subtitle: '(VAT INVOICE)'
+    invoice_number: 'Số hóa đơn (Invoice No)'
+    date: 'Ngày {d} tháng {m} năm {y}'
+    po_number: 'Đơn đặt hàng (PO Ref)'
+    currency: 'Loại tiền (Currency)'
+    tax_code: 'Mã số thuế (Tax code)'
+    buyer: 'Người mua (Buyer)'
+    sku: 'Mã hàng'
+    description: 'Tên hàng hóa'
+    qty: 'Số lượng'
+    unit_price: 'Đơn giá'
+    amount: 'Thành tiền'
+    subtotal: 'Cộng tiền hàng'
+    tax: 'Thuế GTGT'
+    total: 'Tổng cộng'
+    footer: 'Thanh toán trong 30 ngày kể từ ngày hóa đơn. Tài liệu thử nghiệm - không phải hóa đơn thật.'
+
+  # English name -> Vietnamese legal name, used both ways (generate and translate back).
+  companies:
+    Hanoi Hardwood Exports: 'CÔNG TY TNHH XUẤT KHẨU GỖ CỨNG HÀ NỘI'
+    Danang Textile Works: 'CÔNG TY CỔ PHẦN DỆT MAY ĐÀ NẴNG'
+    Tuas Fasteners & Finishes: 'CÔNG TY TUAS FASTENERS & FINISHES'
+  tax_codes:
+    Hanoi Hardwood Exports: '0101234567'
+    Danang Textile Works: '0400987654'
+
+  # English product description -> Vietnamese. Unknown descriptions fall back to `words`.
+  glossary:
+    Birch plywood panel 18mm: 'Tấm ván ép bạch dương 18mm'
+    Soft-close drawer slide 45cm: 'Ray trượt ngăn kéo giảm chấn 45cm'
+    Cotton canvas, navy (m): 'Vải canvas cotton, xanh navy (m)'
+    Cam lock fixing (pack): 'Ốc liên kết cam (gói)'
+    Water-based lacquer 5L: 'Sơn bóng gốc nước 5L'
+  words:  # word-by-word fallback for Vietnamese -> English (accents removed)
+    van ep: plywood
+    tam: panel
+    go: wood
+    vai: fabric
+    ray truot: slide
+    ngan keo: drawer
+    son: paint
+    oc: screw
+    goi: pack
+    cuon: roll
+    hop: box
+    thung: carton
+
+shipping:
+  consignee: 'Koda Ltd, Accounts Payable, Singapore'
+  vnd_per_usd: 25400  # for the VND column on documents shipped from Vietnam
+  sgd_per_usd: 1.34
+  origins:
+    Hanoi Hardwood Exports: {country: VN, port_en: 'Hai Phong Port', port_vi: 'Cảng Hải Phòng', transit_days: 6, incoterm: 'FOB Hai Phong'}
+    Danang Textile Works: {country: VN, port_en: 'Da Nang Port', port_vi: 'Cảng Đà Nẵng', transit_days: 5, incoterm: 'FOB Da Nang'}
+    Tuas Fasteners & Finishes: {country: SG, port_en: 'Tuas, Singapore (local delivery)', transit_days: 1, incoterm: 'DAP Koda warehouse'}
+  default_origin: {country: SG, port_en: 'Supplier warehouse', transit_days: 3, incoterm: 'DAP Koda warehouse'}
+  destination_en: 'Port of Singapore'
+  destination_vi: 'Cảng Singapore'
+  # Fees in the invoice currency: `rate` is a share of the goods value, `flat` a fixed amount, `min` a floor.
+  fees:
+    VN:
+      - {vi: 'Cước vận chuyển đường biển', en: 'Ocean freight', rate: 0.03, min: 120}
+      - {vi: 'Phí xếp dỡ tại cảng (THC)', en: 'Terminal handling charge', flat: 45}
+      - {vi: 'Phí chứng từ và khai báo hải quan', en: 'Documentation & customs declaration', flat: 35}
+      - {vi: 'Phí bảo hiểm hàng hóa', en: 'Cargo insurance', rate: 0.003, min: 10}
+    SG:
+      - {en: 'Local delivery', rate: 0.02, min: 40}
+      - {en: 'Handling', flat: 15}
+  labels:
+    title_vi: 'PHIẾU GIAO HÀNG'
+    title_en: 'DELIVERY ORDER / SHIPPING DOCUMENT'
+  forwarder: 'Lien Viet Logistics JSC (freight forwarder)'
+  carrier: 'Saigon Ocean Lines'
+  vessel_prefix: 'SOL MEKONG'
+  # Packing list: cartons = qty / units_per_carton (rounded up); gross weight adds carton tare.
+  packing:
+    default: {units_per_carton: 50, kg_per_unit: 1.0}
+    carton_tare_kg: 1.5
+    skus:
+      BIR-PNL-18: {units_per_carton: 20, kg_per_unit: 9.5}
+      DRW-SL-45: {units_per_carton: 100, kg_per_unit: 0.6}
+      FAB-CTN-NV: {units_per_carton: 50, kg_per_unit: 0.35}
+      FIX-CAM-15: {units_per_carton: 40, kg_per_unit: 0.4}
+      LAC-WB-5L: {units_per_carton: 4, kg_per_unit: 5.6}
+  # The shipping pack (one ZIP): delivery order + these four documents.
+  documents:
+    bill_of_lading: {vi: 'VẬN ĐƠN ĐƯỜNG BIỂN', en: 'BILL OF LADING'}
+    forwarding: {vi: 'CHỈ DẪN GIAO NHẬN', en: 'FREIGHT FORWARDING INSTRUCTION'}
+    packing_list: {vi: 'PHIẾU ĐÓNG GÓI', en: 'PACKING LIST'}
+    commercial_invoice: {vi: 'HÓA ĐƠN THƯƠNG MẠI', en: 'COMMERCIAL INVOICE'}
+  # Upload: a .zip of mixed documents is opened and each PDF / image inside is processed.
+  zip:
+    max_files: 25
+    max_unzipped_mb: 60

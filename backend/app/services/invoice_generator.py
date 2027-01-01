@@ -62,16 +62,17 @@ def render_generated_invoice(inv: dict) -> bytes:
         pdf.cell(0, 6, _safe_text(value), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(8)
 
-    widths = [84, 20, 35, 35]
+    widths = [26, 58, 20, 35, 35]  # SKU, Item, Qty, Unit price, Amount (fills the 174 mm text width)
     pdf.set_font("Helvetica", "B", 9)
     pdf.set_fill_color(235, 231, 225)
-    for w, head, align in zip(widths, ["Item", "Qty", "Unit price", "Amount"], "LRRR"):
+    for w, head, align in zip(widths, ["SKU", "Item", "Qty", "Unit price", "Amount"], "LLRRR"):
         pdf.cell(w, 8, head, border="B", align=align, fill=True)
     pdf.ln()
     pdf.set_font("Helvetica", "", 9)
     for line in t["lines"]:
-        cells = [_safe_text(line["description"])[:48], f"{line['quantity']:g}", money(line["unit_price"]), money(line["amount"])]
-        for w, text, align in zip(widths, cells, "LRRR"):
+        cells = [_safe_text(line.get("sku"))[:20], _safe_text(line["description"])[:42], f"{line['quantity']:g}",
+                 money(line["unit_price"]), money(line["amount"])]
+        for w, text, align in zip(widths, cells, "LLRRR"):
             pdf.cell(w, 7, text, border="B", align=align)
         pdf.ln()
     pdf.ln(4)

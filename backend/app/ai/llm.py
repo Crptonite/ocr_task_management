@@ -10,20 +10,10 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from app.ai import config  # prompts live in app/ai/prompts.yaml
+
 MODEL = os.environ.get("OPENAI_MODEL", "gpt-5.4-mini")
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
-
-INVOICE_PROMPT = (
-    "You extract data from supplier invoices for an accounts-payable team. Copy values exactly as printed; "
-    "use null for anything not on the document. Never invent line items. Dates are YYYY-MM-DD, "
-    "currency is an ISO 4217 code, tax_rate is a fraction (0.09 for 9%)."
-)
-ORDER_PROMPT = (
-    "You extract customer purchase orders for ERP data entry. Copy values exactly as printed; "
-    "use null for anything not on the document. Never invent line items. Dates are YYYY-MM-DD, "
-    "currency is an ISO 4217 code. counterparty is the customer who placed the order."
-)
-
 
 class InvoiceLine(BaseModel):
     sku: str | None
@@ -34,6 +24,7 @@ class InvoiceLine(BaseModel):
 
 class InvoiceRead(BaseModel):
     invoice_number: str | None
+    seller_tax_code: str | None
     po_number: str | None
     supplier: str | None
     invoice_date: str | None
@@ -105,10 +96,11 @@ def _whole(n: float) -> float | int:
     return int(n) if float(n).is_integer() else n
 
 
-def read_invoice(filename: str, content: bytes) -> dict:
-    """Fields in the shape parse_invoice_text returns."""
-    r = read_document(INVOICE_PROMPT, InvoiceRead, filename, content)
-    return {
+def read_invoice(filename: str, content: bytes, vietnamese: bool = False) -> dict:
+    """Fields in the shape parse_invoice_text returns. vietnamese=True reads and translates a Vietnamese invoice."""
+    r = read_document(config.prompt("vietnamese_invoice" if vietnamese else "invoice"), InvoiceRead, filename, content)
+    extra = {"seller_tax_code": r.seller_tax_code} if vietnamese else {}
+    return extra | {
         "invoice_number": r.invoice_number,
         "po_number": r.po_number,
         "supplier": r.supplier,
@@ -125,7 +117,7 @@ def read_invoice(filename: str, content: bytes) -> dict:
 
 def read_order(filename: str, content: bytes) -> dict:
     """Fields in the shape parse_order_text returns."""
-    r = read_document(ORDER_PROMPT, OrderRead, filename, content)
+    r = read_document(config.prompt("order"), OrderRead, filename, content)
     return {
         "order_number": r.order_number,
         "counterparty": r.counterparty,

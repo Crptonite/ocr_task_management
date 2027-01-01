@@ -1,0 +1,27 @@
+# Web Framework & Server
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic
+python-dotenv
+
+# Database & Storage
+sqlalchemy
+psycopg2-binary
+supabase
+
+# PDF, OCR & Document Processing
+pypdf
+pytesseract
+pdf2image
+pillow
+reportlab
+
+# AI & Fuzzy Matching
+openai
+anthropic
+rapidfuzz
+
+# Testing
+pytest
+httpx

@@ -13,7 +13,8 @@ from datetime import datetime
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from app.ai import llm
+from app.ai import config, llm
+from app.services import vietnamese
 
 REQUIRED = ("invoice_number", "po_number", "supplier", "invoice_date", "currency", "lines")
 
@@ -62,6 +63,43 @@ def parse_invoice_text(text: str) -> dict:
     return fields
 
 
+# Vietnamese row: SKU, description (with accents), qty, unit price, amount in 1.234,50 format.
+VN_LINE_PATTERN = re.compile(r"^([A-Z0-9][A-Z0-9-]{2,})\s+(.+?)\s+([\d.]+)\s+([\d.]+,\d{2})\s+([\d.]+,\d{2})$")
+
+
+def parse_vietnamese_invoice_text(text: str) -> dict:
+    """Read a Vietnamese VAT invoice. Headers are matched on the accent-free text (patterns in prompts.yaml)."""
+    patterns = config.section("vietnamese")["patterns"]
+    plain = vietnamese.strip_accents(text)
+    fields: dict = {}
+    for key in ("invoice_number", "po_number", "currency"):
+        m = re.search(patterns[key], plain, re.IGNORECASE)
+        fields[key] = m.group(1).strip() if m else None
+    m = re.search(patterns["invoice_date"], plain, re.IGNORECASE)
+    fields["invoice_date"] = None
+    if m:
+        try:
+            fields["invoice_date"] = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))).date().isoformat()
+        except ValueError:
+            pass
+    m = re.search(patterns["tax_code"], plain, re.IGNORECASE)
+    fields["seller_tax_code"] = m.group(1) if m else None
+
+    rows = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    fields["supplier"] = vietnamese.translate_company(rows[0]) if rows else None
+    fields["lines"] = []
+    for row in rows:
+        m = VN_LINE_PATTERN.match(row)
+        if m:
+            sku, desc, qty, unit, _amount = m.groups()
+            fields["lines"].append({"sku": sku, "description": desc, "qty": int(vietnamese.parse_number(qty)),
+                                    "unit_price": vietnamese.parse_number(unit)})
+    tax = re.search(patterns["tax"], plain, re.IGNORECASE)
+    fields["tax_rate"] = round(float(tax.group(1).replace(",", ".")) / 100, 4) if tax else 0.0
+    fields["tax_amount"] = vietnamese.parse_number(tax.group(2)) if tax else 0.0
+    return fields
+
+
 def _try_llm(read, filename: str, content: bytes) -> tuple[dict | None, str | None]:
     """(fields, None) on success; (None, reason) when the LLM is off or the call failed."""
     if not llm.llm_enabled():
@@ -87,13 +125,18 @@ def extract_invoice(filename: str, content: bytes) -> dict:
     }
     text = pdf_text(content) if content.startswith(b"%PDF") else None
     has_text = bool(text and text.strip())
-    if has_text:
+    is_vi = has_text and vietnamese.is_vietnamese(text)
+    if is_vi:
+        draft.update(language="vi", seller_tax_code=None)
+        draft.update(parse_vietnamese_invoice_text(text))
+    elif has_text:
         draft.update(parse_invoice_text(text))
     source = "PDF text layer"
     problem = None
 
     if not has_text or any(not draft[k] for k in REQUIRED):
-        fields, problem = _try_llm(llm.read_invoice, filename, content)
+        read = (lambda f, c: llm.read_invoice(f, c, vietnamese=True)) if is_vi else llm.read_invoice
+        fields, problem = _try_llm(read, filename, content)
         if fields is not None:
             draft.update(fields)
             source = "OpenAI"
@@ -102,13 +145,22 @@ def extract_invoice(filename: str, content: bytes) -> dict:
         return {**draft, "confidence": 0.0, "missing": list(REQUIRED),
                 "note": problem or "No text layer found (scan or image). Set OPENAI_API_KEY to read these."}
 
+    extra = []
+    if draft.get("language") == "vi":
+        untranslated = vietnamese.translate_lines(draft["lines"])
+        draft["translated"] = True
+        extra.append("Vietnamese invoice translated to English")
+        if untranslated:
+            extra.append(f"no glossary entry for: {', '.join(untranslated)}")
+
     missing = [k for k in REQUIRED if not draft[k]]
     note = f"Read by {source}" if source == "OpenAI" else "Read from PDF text layer"
     return {
         **draft,
         "confidence": round((len(REQUIRED) - len(missing)) / len(REQUIRED), 2),
         "missing": missing,
-        "note": note + (f"; missing {', '.join(missing)}" if missing else "") + (f"; {problem}" if problem else ""),
+        "note": note + "".join(f"; {e}" for e in extra) + (f"; missing {', '.join(missing)}" if missing else "")
+                + (f"; {problem}" if problem else ""),
     }
 
 

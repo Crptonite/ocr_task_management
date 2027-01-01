@@ -207,6 +207,7 @@ td { padding:5px; }
 td input { width:100%; }
 .num { text-align:right; }
 td.amt { text-align:right; white-space:nowrap; }
+input.sku-unknown { border-color:var(--danger); color:var(--danger); }
 
 .totals {
   margin:20px 0 0 auto;
@@ -296,8 +297,9 @@ td.amt { text-align:right; white-space:nowrap; }
 </div>
 </main>
 
+<datalist id="catalog-list"></datalist>
 <script>
-const API = localStorage.getItem("koda-api") || (location.protocol === "file:" ? "http://localhost:8000" : "");
+const API =localStorage.getItem("koda-api") || (location.protocol === "file:" ? "http://localhost:8000" : "");
 const $ = (s, root = document) => root.querySelector(s);
 
 $("#themeBtn").onclick = () => {
@@ -313,6 +315,103 @@ let invoices = [];
 let activeId = null;
 let nextNumber = 1;
 
+// Product catalog: typing a matching description fills in the SKU (and price on an exact match).
+const CATALOG = [
+  { sku: "KD-CH-2047", name: "Ashby oak dining chair", unit_price: 145.0 },
+  { sku: "KD-TB-3110", name: "Ashby extending dining table", unit_price: 1280.0 },
+  { sku: "KD-BN-1520", name: "Ashby oak bench 1.5m", unit_price: 420.0 },
+  { sku: "KD-SB-4402", name: "Harlow teak sideboard", unit_price: 960.0 },
+  { sku: "KD-CT-5208", name: "Harlow round coffee table", unit_price: 385.0 },
+  { sku: "KD-ST-6031", name: "Linden bar stool", unit_price: 118.0 },
+  { sku: "KD-LC-7105", name: "Linden lounge chair", unit_price: 540.0 },
+  { sku: "KD-SF-8101", name: "Ashby 3-Seater Fabric Sofa", unit_price: 1890.0 },
+  { sku: "KD-SF-8102", name: "Harlow 2-Seater Leather Sofa", unit_price: 1590.0 },
+  { sku: "KD-CH-8103", name: "Linden Upholstered Dining Chair", unit_price: 185.0 },
+  { sku: "KD-TB-8104", name: "Ashby Rectangular Dining Table 6-Seater", unit_price: 1450.0 },
+  { sku: "KD-TB-8105", name: "Harlow Round Dining Table", unit_price: 980.0 },
+  { sku: "KD-BN-8106", name: "Linden Upholstered Storage Bench", unit_price: 520.0 },
+  { sku: "KD-SB-8107", name: "Ashby 3-Door Sideboard", unit_price: 1120.0 },
+  { sku: "KD-SH-8108", name: "Harlow 5-Tier Bookshelf", unit_price: 680.0 },
+  { sku: "KD-CT-8109", name: "Ashby Oval Coffee Table", unit_price: 450.0 },
+  { sku: "KD-CT-8110", name: "Linden Nesting Coffee Tables Set", unit_price: 390.0 },
+  { sku: "KD-ST-8111", name: "Harlow Adjustable Bar Stool", unit_price: 165.0 },
+  { sku: "KD-LC-8112", name: "Ashby Reclining Lounge Chair", unit_price: 890.0 },
+  { sku: "KD-BD-8113", name: "Linden Queen Size Bed Frame", unit_price: 1250.0 },
+  { sku: "KD-BD-8114", name: "Harlow King Size Bed Frame", unit_price: 1680.0 },
+  { sku: "KD-WR-8115", name: "Ashby 3-Door Wardrobe", unit_price: 1890.0 },
+  { sku: "KD-DR-8116", name: "Linden 6-Drawer Dresser", unit_price: 780.0 },
+  { sku: "KD-NS-8117", name: "Harlow Bedside Table", unit_price: 280.0 },
+  { sku: "KD-TV-8118", name: "Ashby Entertainment TV Console", unit_price: 850.0 },
+  { sku: "KD-DS-8119", name: "Linden Writing Desk", unit_price: 620.0 },
+  { sku: "KD-DC-8120", name: "Harlow Ergonomic Office Chair", unit_price: 490.0 },
+  { sku: "KD-SF-8121", name: "Ashby Corner Sectional Sofa", unit_price: 2490.0 },
+  { sku: "KD-CH-8122", name: "Harlow Wooden Dining Chair", unit_price: 165.0 },
+  { sku: "KD-TB-8121", name: "Linden Extending Dining Table 8-Seater", unit_price: 1690.0 },
+  { sku: "KD-CT-8122", name: "Harlow Rectangular Coffee Table", unit_price: 520.0 },
+  { sku: "KD-SB-8123", name: "Linden 2-Door Sideboard", unit_price: 880.0 },
+  { sku: "KD-BD-8124", name: "Ashby Single Bed Frame", unit_price: 690.0 },
+  { sku: "KD-BD-8125", name: "Harlow Double Bed Frame", unit_price: 990.0 },
+  { sku: "KD-WR-8126", name: "Linden 2-Door Wardrobe", unit_price: 1290.0 },
+  { sku: "KD-DR-8127", name: "Ashby 5-Drawer Chest", unit_price: 840.0 },
+  { sku: "KD-NS-8128", name: "Linden Bedside Cabinet with Drawer", unit_price: 260.0 },
+  { sku: "KD-SH-8129", name: "Ashby Corner Display Cabinet", unit_price: 1150.0 },
+  { sku: "KD-DS-8130", name: "Harlow Computer Desk 120cm", unit_price: 580.0 },
+  { sku: "KD-CH-8131", name: "Ashby Armchair", unit_price: 480.0 },
+  { sku: "KD-OT-8132", name: "Linden Ottoman", unit_price: 220.0 },
+  { sku: "KD-SF-8133", name: "Harlow Loveseat 2-Seater Fabric", unit_price: 1290.0 },
+  { sku: "KD-ST-8134", name: "Ashby Counter Stool", unit_price: 135.0 },
+  { sku: "KD-BN-8135", name: "Harlow Hallway Bench", unit_price: 350.0 }
+];
+
+function isCatalogSku(sku) {
+  return CATALOG.some(c => c.sku === sku);
+}
+
+// Returns { item, exact } for a typed description, or null.
+// Exact name or SKU match wins; otherwise a partial name is used only when it matches one product.
+function matchCatalog(text) {
+  const t = String(text || "").trim().toLowerCase();
+  if (!t) return null;
+  const exact = CATALOG.find(c => c.name.toLowerCase() === t || c.sku.toLowerCase() === t);
+  if (exact) return { item: exact, exact: true };
+  if (t.length < 3) return null;
+  const hits = CATALOG.filter(c => c.name.toLowerCase().includes(t));
+  return hits.length === 1 ? { item: hits[0], exact: false } : null;
+}
+
+// SKU sequence is kept in localStorage so numbers stay unique across reloads.
+function nextSku() {
+  let seq = 1;
+  try {
+    seq = Number(localStorage.getItem("koda-sku-seq")) || 1;
+    localStorage.setItem("koda-sku-seq", String(seq + 1));
+  } catch {
+    seq = Date.now() % 1000000;
+  }
+  return `SKU-${String(seq).padStart(6, "0")}`;
+}
+
+// PO numbers are SP + local date + sequence, e.g. PO-SP20261225-002.
+// Numbers already issued are never reused; the sequence restarts each day from 001.
+const ISSUED_PO_NUMBERS = [];
+
+function localDateStamp() {
+  const d = new Date();
+  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function nextPoNumber() {
+  const prefix = `PO-SP${localDateStamp()}-`;
+  let used = [];
+  try { used = JSON.parse(localStorage.getItem("koda-po-numbers") || "[]"); } catch {}
+  const taken = new Set([...ISSUED_PO_NUMBERS, ...used]);
+  let n = 1;
+  while (taken.has(prefix + String(n).padStart(3, "0"))) n++;
+  const po = prefix + String(n).padStart(3, "0");
+  try { localStorage.setItem("koda-po-numbers", JSON.stringify([...used, po])); } catch {}
+  return po;
+}
+
 function createInvoiceData() {
   const number = String(nextNumber++).padStart(3, "0");
   const today = new Date().toISOString().slice(0, 10);
@@ -320,6 +419,7 @@ function createInvoiceData() {
   return {
     id: crypto.randomUUID ? crypto.randomUUID() : `inv-${Date.now()}-${number}`,
     invoice_number: `INV-${number}`,
+    po_number: "",
     seller: "",
     buyer: "",
     issue_date: today,
@@ -330,6 +430,7 @@ function createInvoiceData() {
     gst_rate: 9,
     items: [
       {
+        sku: "",
         description: "",
         quantity: 1,
         unit_price: 0
@@ -368,8 +469,9 @@ function calculate(invoice) {
   };
 }
 
-function createNewInvoice() {
+function createNewInvoice({ withPoNumber = true } = {}) {
   const invoice = createInvoiceData();
+  if (withPoNumber) invoice.po_number = nextPoNumber();
   invoices.push(invoice);
   activeId = invoice.id;
   render();
@@ -400,6 +502,7 @@ function duplicateInvoice(id) {
   const number = String(nextNumber++).padStart(3, "0");
   copy.id = crypto.randomUUID ? crypto.randomUUID() : `inv-${Date.now()}-${number}`;
   copy.invoice_number = `INV-${number}`;
+  copy.po_number = nextPoNumber();  // a copy is a new order, so it gets its own PO number
 
   invoices.push(copy);
   activeId = copy.id;
@@ -464,6 +567,12 @@ function renderEditor() {
         <label>Invoice number
           <input name="invoice_number" required maxlength="40">
         </label>
+        <label>PO number
+          <span style="display:flex;gap:8px">
+            <input name="po_number" maxlength="40" placeholder="Click Generate">
+            <button type="button" id="genPo">Generate</button>
+          </span>
+        </label>
         <label>Seller
           <input name="seller" required maxlength="120">
         </label>
@@ -503,6 +612,7 @@ function renderEditor() {
         <table>
           <thead>
             <tr>
+              <th>SKU</th>
               <th>Item</th>
               <th class="num">Quantity</th>
               <th class="num">Unit price</th>
@@ -524,6 +634,7 @@ function renderEditor() {
 
       <div class="actions">
         <button type="submit" class="primary">Download PDF</button>
+        <button type="button" id="passDo">Create Delivery Order</button>
       </div>
 
       <div id="message" class="message"></div>
@@ -553,11 +664,17 @@ function renderEditor() {
 
   $("#addItem").onclick = () => {
     saveFields();
-    invoice.items.push({ description: "", quantity: 1, unit_price: 0 });
+    invoice.items.push({ sku: "", description: "", quantity: 1, unit_price: 0 });
     renderItems();
     recalculate();
   };
 
+  $("#passDo").onclick = passToDeliveryOrder;
+  $("#genPo").onclick = () => {
+    saveFields();
+    invoice.po_number = nextPoNumber();
+    form.elements.po_number.value = invoice.po_number;
+  };
   $("#deleteInvoice").onclick = () => deleteInvoice(invoice.id);
   $("#duplicateInvoice").onclick = () => {
     saveFields();
@@ -580,16 +697,26 @@ function renderItems() {
   invoice.items.forEach((item, index) => {
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><input class="description" maxlength="200" required placeholder="Item description"></td>
+      <td><input class="sku" maxlength="40" placeholder="SKU" style="min-width:120px"></td>
+      <td><input class="description" maxlength="200" required placeholder="Item description" list="catalog-list" autocomplete="off"></td>
       <td><input class="quantity num" type="number" min="0.01" step="any" required></td>
       <td><input class="price num" type="number" min="0" step="0.01" required></td>
       <td class="amt">0.00</td>
       <td><button type="button" class="remove danger" aria-label="Remove item">×</button></td>
     `;
 
+    $(".sku", tr).value = item.sku || "";
     $(".description", tr).value = item.description;
     $(".quantity", tr).value = item.quantity;
     $(".price", tr).value = item.unit_price;
+
+    // Runs before the generic listener below, so saveItems() reads the filled-in values.
+    $(".description", tr).addEventListener("input", e => {
+      const match = matchCatalog(e.target.value);
+      if (!match) return;
+      $(".sku", tr).value = match.item.sku;
+      if (match.exact) $(".price", tr).value = match.item.unit_price;
+    });
 
     tr.querySelectorAll("input").forEach(input => {
       input.addEventListener("input", () => {
@@ -618,7 +745,7 @@ function saveFields() {
   const form = $("#invoiceForm");
   if (!invoice || !form) return;
 
-  ["invoice_number", "seller", "buyer", "issue_date", "service_date", "payment_method", "payment_date", "currency"]
+  ["invoice_number", "po_number", "seller", "buyer", "issue_date", "service_date", "payment_method", "payment_date", "currency"]
     .forEach(key => { invoice[key] = form.elements[key].value; });
   invoice.gst_rate = Number(form.elements.gst_rate.value) || 0;
 }
@@ -626,7 +753,9 @@ function saveFields() {
 function saveItems() {
   const invoice = currentInvoice();
   if (!invoice) return;
-  invoice.items = [...$("#itemRows").children].map(tr => ({
+  invoice.items = [...$("#itemRows").children].map((tr, index) => ({
+    // Only catalogue SKUs are valid; a blank or unknown SKU is flagged and blocks sending.
+    sku: $(".sku", tr).value.trim(),
     description: $(".description", tr).value,
     quantity: Number($(".quantity", tr).value),
     unit_price: Number($(".price", tr).value)
@@ -647,6 +776,7 @@ function recalculate() {
     const item = invoice.items[index];
     const amount = (Number(item.quantity) || 0) * (Number(item.unit_price) || 0);
     $(".amt", tr).textContent = money(Math.round(amount * 100) / 100, currency);
+    $(".sku", tr).classList.toggle("sku-unknown", !isCatalogSku(item.sku));
   });
 
   $("#subtotal").textContent = money(totals.subtotal, currency);
@@ -673,6 +803,13 @@ async function downloadPDF(event) {
   )) {
     message.style.color = "var(--danger)";
     message.textContent = "Please check your invoice items.";
+    return;
+  }
+
+  const unknown = invoice.items.filter(item => !isCatalogSku(item.sku));
+  if (unknown.length) {
+    message.style.color = "var(--danger)";
+    message.textContent = `Not in catalogue: ${unknown.map(i => i.description.trim()).join(", ")}. Pick each product from the list.`;
     return;
   }
 
@@ -725,14 +862,74 @@ async function downloadPDF(event) {
   }
 }
 
+// Sends the invoice to the backend, which creates a delivery order for it in the app's list.
+async function passToDeliveryOrder() {
+  const invoice = currentInvoice();
+  const form = $("#invoiceForm");
+  const message = $("#message");
+  const button = $("#passDo");
+
+  saveFields();
+  saveItems();
+  recalculate();
+
+  if (!form.reportValidity()) return;
+
+  if (!invoice.items.every(item =>
+    item.description.trim() &&
+    Number.isFinite(item.quantity) && item.quantity > 0 &&
+    Number.isFinite(item.unit_price) && item.unit_price >= 0
+  )) {
+    message.style.color = "var(--danger)";
+    message.textContent = "Please check your invoice items.";
+    return;
+  }
+
+  const unknown = invoice.items.filter(item => !isCatalogSku(item.sku));
+  if (unknown.length) {
+    message.style.color = "var(--danger)";
+    message.textContent = `Not in catalogue: ${unknown.map(i => i.description.trim()).join(", ")}. Pick each product from the list.`;
+    return;
+  }
+
+  button.disabled = true;
+  message.textContent = "";
+
+  try {
+    const response = await fetch(API + "/api/invoice-generator/delivery-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...invoice, gst_rate: invoice.gst_rate / 100 })
+    });
+
+    if (!response.ok) {
+      const errBody = await response.json().catch(() => ({}));
+      const detail = Array.isArray(errBody.detail)
+        ? errBody.detail.map(d => d.msg || d.loc?.join(".")).join("; ")
+        : errBody.detail;
+      throw new Error(detail || "Could not create the delivery order.");
+    }
+
+    const order = await response.json();
+    message.textContent = `Delivery order ${order.do_number} created.`;
+    message.style.color = "var(--success)";
+  } catch (error) {
+    message.textContent = error.message || "Could not create the delivery order.";
+    message.style.color = "var(--danger)";
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function render() {
   renderList();
   renderEditor();
 }
 
+$("#catalog-list").innerHTML = CATALOG.map(c => `<option value="${escapeHTML(c.name)}"></option>`).join("");
 $("#newInvoice").onclick = createNewInvoice;
 $("#firstInvoice").onclick = createNewInvoice;
-createNewInvoice();
+createNewInvoice({ withPoNumber: false });  // page load should not use up a PO number
 </script>
 
 </body>

@@ -14,7 +14,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from app import database, store
 from app.services import autofill, documents as documents_service, supabase_store
-from app.routers import documents, invoice_generator, invoice_queue, invoices, orders, planning, projects
+from app.routers import delivery_orders, documents, invoice_generator, invoice_queue, invoices, orders, planning, projects
 from aeric import router as po_intake
 from wesley import router as erp_bridge
 from qizhi import router as three_way_match
@@ -36,6 +36,9 @@ async def lifespan(_: FastAPI):
             store.erp["invoices"].extend(loaded)
         except Exception as exc:
             print(f"Supabase invoices not loaded: {exc}")
+    created = invoices.sync_delivery_orders()  # matched invoices already in the database
+    if created:
+        print(f"Delivery orders created for matched invoices: {', '.join(created)}")
     database.persist()
     documents_service.sync_csv()
     yield
@@ -67,6 +70,7 @@ async def save_changes(request: Request, call_next):
 
 app.include_router(documents.router)  # combined document list + CSV
 app.include_router(invoices.router)  # Koda: invoice checking
+app.include_router(delivery_orders.router)  # shipping documents for matched invoices
 app.include_router(invoice_generator.router)  # standalone invoice generator
 app.include_router(orders.router)    # Spectra: order automation
 app.include_router(po_intake.router)  # Koda 6a: PO intake & validation
@@ -78,8 +82,7 @@ app.include_router(planning.router)  # Koda: material requirements and productio
 
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "database": database.backend_name()}
+def health():    return {"status": "ok", "database": database.backend_name()}
 
 
 # Clean URLs for the standalone pages (the .html paths keep working through the static mount).

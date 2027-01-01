@@ -14,11 +14,19 @@ def build_documents() -> list[dict]:
     from app.routers.orders import with_validation
 
     rows = []
+    shipped = {d["invoice_number"]: d["do_number"] for d in store.erp.get("delivery_orders", [])}
     for inv in list_invoices():
         rows.append({
             "Document": inv["invoice_number"], "Type": "Invoice", "Company": inv["supplier"],
             "Date": inv.get("invoice_date") or "", "Amount": f"{inv['total']:.2f}",
             "Currency": inv.get("currency", ""), "Status": inv["match"]["status"],
+            "DeliveryOrder": shipped.get(inv["invoice_number"], ""),  # API only, not a CSV column
+        })
+    for do in store.erp.get("delivery_orders", []):
+        rows.append({
+            "Document": do["do_number"], "Type": "Delivery order", "Company": do["shipper"],
+            "Date": do["issue_date"], "Amount": f"{do['shipping_total']:.2f}",
+            "Currency": do["currency"], "Status": do["status"], "Invoice": do["invoice_number"],
         })
     for order in store.orders["orders"]:
         o = with_validation(order)
@@ -37,7 +45,7 @@ def sync_csv() -> None:
     try:
         rows = build_documents()
         with open(CSV_PATH, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=COLUMNS + ["Currency"])
+            writer = csv.DictWriter(f, fieldnames=COLUMNS + ["Currency"], extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
     except OSError as exc:

@@ -310,6 +310,11 @@ const HERO = {
     title: "Orders in.<br />Clean records out.",
     lede: "Purchase and sales orders are extracted from documents, validated line by line and exported for ERP entry.",
   },
+  delivery: {
+    eyebrow: "Spectra · Delivery Orders",
+    title: "Approved orders,<br />ready to ship.",
+    lede: "Every approved sales order and every invoice that matches its purchase order gets a delivery order with its shipping fees.",
+  },
   projects: {
     eyebrow: "EM Services · Project Tracker",
     title: "Every project,<br />every task,<br />one board.",
@@ -326,6 +331,7 @@ const SECTION_ROUTES = {
   "orders/queue": { tab: "orders", section: "ord-queue" },
   "orders/bridge": { tab: "orders", section: "ord-bridge" },
   "documents/all": { tab: "documents", section: "doc-all" },
+  "delivery/all": { tab: "delivery", section: "do-all" },
   "invoices/queue": { tab: "invoices", section: "inv-queue" },
   "invoices/three-way-match": { tab: "invoices", section: "inv-3way" },
   "invoices/pos": { tab: "invoices", section: "inv-pos" },
@@ -340,6 +346,7 @@ const SECTION_ROUTES = {
 const DEFAULT_SECTION = {
   orders: "ord-intake",
   documents: "doc-all",
+  delivery: "do-all",
   invoices: "inv-queue",
   projects: "prj-list",
   planning: "pln-build",
@@ -389,7 +396,7 @@ function showTab(scrollToSection = false) {
   const done = () => {
     if (scrollToSection && location.hash.includes("/")) focusSection(section);
   };
-  if (!loaded[tab] || tab === "documents") {  // documents change from other tabs, so always refetch
+  if (!loaded[tab] || tab === "documents" || tab === "delivery") {  // these change from other tabs, so always refetch
     loaded[tab] = true;
     LOADERS[tab]()
       .then(done)
@@ -428,8 +435,73 @@ function renderDocuments() {
   $("#document-rows").innerHTML = shown.length
     ? shown.map((d) => `<tr><td>${esc(d.Document)}</td><td>${esc(d.Type)}</td><td>${esc(d.Company)}</td><td>${esc(d.Date || "—")}</td>
         <td class="num">${d.Amount === "" ? "—" : money(d.Amount, d.Currency)}</td>
-        <td><span class="pill ${esc(d.Status)}">${esc(label(d.Status))}</span></td></tr>`).join("")
-    : `<tr><td colspan="6" class="muted">No documents match.</td></tr>`;
+        <td><span class="pill ${esc(d.Status)}">${esc(label(d.Status))}</span></td>
+        <td>${shippingCell(d)}</td></tr>`).join("")
+    : `<tr><td colspan="7" class="muted">No documents match.</td></tr>`;
+}
+
+// Delivery orders: made automatically once an invoice matches its PO. The button re-creates a deleted one.
+function shippingCell(d) {
+  if (d.Type === "Delivery order") {
+    return `<button type="button" class="btn btn-outline btn-sm" data-do-pdf="${esc(d.Document)}">PDF</button>
+      <button type="button" class="btn btn-outline btn-sm" data-do-pack="${esc(d.Document)}" title="Delivery order, bill of lading, forwarding instruction, packing list and commercial invoice">Shipping pack (ZIP)</button>
+      <span class="muted">for ${esc(d.Invoice || "")}</span>`;
+  }
+  if (d.Type !== "Invoice") return "";
+  if (d.DeliveryOrder) {
+    return `<button type="button" class="btn btn-outline btn-sm" data-do-pdf="${esc(d.DeliveryOrder)}">${esc(d.DeliveryOrder)}</button>`;
+  }
+  return d.Status === "matched"
+    ? `<button type="button" class="btn btn-outline btn-sm" data-do-create="${esc(d.Document)}">Create delivery order</button>`
+    : `<span class="muted">Needs match</span>`;
+}
+
+$("#document-rows")?.addEventListener("click", async (e) => {
+  const pdf = e.target.closest("[data-do-pdf]");
+  if (pdf) {
+    const n = pdf.dataset.doPdf;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pdf`, `delivery order ${n}`);
+    return;
+  }
+  const pack = e.target.closest("[data-do-pack]");
+  if (pack) {
+    const n = pack.dataset.doPack;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pack.zip`,
+      `shipping pack for ${n} (delivery order, bill of lading, forwarding instruction, packing list, commercial invoice)`);
+    return;
+  }
+  const create = e.target.closest("[data-do-create]");
+  if (!create) return;
+  const inv = create.dataset.doCreate;
+  const ok = await confirmModal({
+    eyebrow: "Shipping Document",
+    title: `Create a delivery order for ${inv}?`,
+    message: "Adds a shipping document with freight, handling and customs fees. Goods shipped from Vietnam get a Vietnamese / English document.",
+    confirmText: "Create",
+  });
+  if (!ok) return;
+  create.disabled = true;
+  try {
+    const d = await api(`/api/invoices/${encodeURIComponent(inv)}/delivery-order`, { method: "POST" });
+    await loadDocuments();
+    const fee = money(d.shipping_total, d.currency) + (d.shipping_total_vnd ? ` (≈ ${Number(d.shipping_total_vnd).toLocaleString("vi-VN")} VND)` : "");
+    showDocNote(`${d.do_number} created for ${inv}: shipping ${fee}, ${d.port_en} → ${d.destination_en}, ETA ${d.eta}.`);
+  } catch (err) {
+    create.disabled = false;
+    showDocNote(`Could not create the delivery order: ${err.message}`);
+  }
+});
+
+function showDocNote(text) {
+  let note = $("#doc-note");
+  if (!note) {
+    note = document.createElement("p");
+    note.id = "doc-note";
+    note.className = "muted";
+    note.setAttribute("role", "status");
+    $("#documents-table")?.before(note);
+  }
+  note.textContent = text;
 }
 
 $("#documents-table")?.addEventListener("change", (e) => {
@@ -443,6 +515,49 @@ async function loadDocuments() {
   renderDocuments();
 }
 
+/* ---------- Delivery orders ---------- */
+
+let deliveryOrders = [];
+let highlightDo = null;
+
+async function loadDelivery() {
+  deliveryOrders = await api("/api/delivery-orders");
+  const soon = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  setStat("do-total", deliveryOrders.length);
+  setStat("do-orders", deliveryOrders.filter((d) => d.source === "order").length);
+  setStat("do-invoices", deliveryOrders.filter((d) => d.source !== "order").length);
+  setStat("do-due", deliveryOrders.filter((d) => d.eta && d.eta >= today && d.eta <= soon).length);
+  $("#delivery-rows").innerHTML = deliveryOrders.length
+    ? deliveryOrders.map((d) => `<tr data-do="${esc(d.do_number)}"${d.do_number === highlightDo ? ' class="active"' : ""}>
+        <td><strong>${esc(d.do_number)}</strong></td>
+        <td>${esc(d.source === "order" ? d.po_number : d.invoice_number)}<br /><span class="muted">${d.source === "order" ? "Sales order" : `Invoice · PO ${esc(d.po_number || "—")}`}</span></td>
+        <td>${esc(d.shipper)}</td><td>${esc(d.consignee)}</td>
+        <td>${esc(d.issue_date || "—")}</td><td>${esc(d.eta || "—")}</td>
+        <td class="num">${money(d.goods_value, d.currency)}</td><td class="num">${money(d.shipping_total, d.currency)}</td>
+        <td><div class="actions" style="flex-wrap:nowrap">
+          <button type="button" class="btn btn-outline btn-sm" data-do-pdf="${esc(d.do_number)}">PDF</button>
+          <button type="button" class="btn btn-outline btn-sm" data-do-pack="${esc(d.do_number)}">Pack (ZIP)</button></div></td></tr>`).join("")
+    : `<tr><td colspan="9" class="muted">No delivery orders yet. Approving a sales order in the Order Queue creates one here.</td></tr>`;
+  if (highlightDo) $(`[data-do="${CSS.escape(highlightDo)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  highlightDo = null;
+}
+
+$("#delivery-rows")?.addEventListener("click", (e) => {
+  const pdf = e.target.closest("[data-do-pdf]");
+  if (pdf) {
+    const n = pdf.dataset.doPdf;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pdf`, `delivery order ${n}`);
+    return;
+  }
+  const pack = e.target.closest("[data-do-pack]");
+  if (pack) {
+    const n = pack.dataset.doPack;
+    confirmAndDownload(`${API}/api/delivery-orders/${encodeURIComponent(n)}/pack.zip`,
+      `shipping pack for ${n} (delivery order, bill of lading, forwarding instruction, packing list, commercial invoice)`);
+  }
+});
+
 /* ---------- Koda: invoices ---------- */
 
 function renderInvoiceDetail(inv) {
@@ -452,7 +567,8 @@ function renderInvoiceDetail(inv) {
     : `<p class="muted" style="margin-top:1rem">All lines agree with ${esc(inv.po_number)}.</p>`;
   const lines = (inv.lines || [])
     .map((l) => {
-      const item = l.sku ? esc(l.sku) : `<span class="muted">${esc(l.description || "—")} (no SKU)</span>`;
+      let item = l.sku ? esc(l.sku) : `<span class="muted">${esc(l.description || "—")} (no SKU)</span>`;
+      if (l.description_vi) item += `<br><span class="muted">${esc(l.description)} · <span lang="vi">${esc(l.description_vi)}</span></span>`;
       return `<tr><td>${item}</td><td class="num">${l.qty}</td><td class="num">${Number(l.unit_price).toFixed(2)}</td></tr>`;
     })
     .join("");
@@ -460,6 +576,7 @@ function renderInvoiceDetail(inv) {
     <span class="pill ${inv.match?.status || ""}">${inv.match?.status || ""}</span>
     <h3 style="margin-top:1rem">${esc(inv.invoice_number)}</h3>
     <p class="muted">${esc(inv.supplier)} · ${esc(inv.invoice_date)}</p>
+    ${inv.language === "vi" ? `<p class="muted">Vietnamese invoice, translated to English${inv.seller_tax_code ? ` · MST ${esc(inv.seller_tax_code)}` : ""}</p>` : ""}
     ${flags}
     <table><thead><tr><th>SKU</th><th class="num">Qty</th><th class="num">Unit</th></tr></thead><tbody>${lines}</tbody></table>
     <p style="margin-top:1rem" class="num"><strong>${money(inv.total, inv.currency)}</strong></p>
@@ -616,10 +733,11 @@ async function uploadGeneratedPdf(url, btn, description = "generated invoice PDF
 let products = [];
 const productInvoiceUrl = () => {
   const qty = $("#pi-qty").value;
-  return `${API}/api/products/${encodeURIComponent($("#pi-product").value)}/invoice.pdf?variant=${$("#pi-variant").value}${qty ? `&quantity=${qty}` : ""}`;
+  const lang = $("#pi-language")?.value || "en";
+  return `${API}/api/products/${encodeURIComponent($("#pi-product").value)}/invoice.pdf?variant=${$("#pi-variant").value}&language=${lang}${qty ? `&quantity=${qty}` : ""}`;
 };
 
-function renderProductInvoiceForm(list, variants) {
+function renderProductInvoiceForm(list, variants, languages = { en: "English" }) {
   products = list;
   $("#pi-product").innerHTML = list
     .map((p) => `<option value="${esc(p.sku)}">${esc(p.sku)} – ${esc(p.description)} (${esc(p.supplier)})</option>`)
@@ -627,6 +745,11 @@ function renderProductInvoiceForm(list, variants) {
   $("#pi-variant").innerHTML = Object.entries(variants)
     .map(([value, text]) => `<option value="${value}">${value} – ${esc(text)}</option>`)
     .join("");
+  if ($("#pi-language")) {
+    $("#pi-language").innerHTML = Object.entries(languages)
+      .map(([value, text]) => `<option value="${value}">${esc(text)}</option>`)
+      .join("");
+  }
   updateProductHint(true);
 }
 
@@ -634,10 +757,14 @@ function updateProductHint(resetQty) {
   const p = products.find((x) => x.sku === $("#pi-product").value);
   if (!p) return;
   if (resetQty) $("#pi-qty").value = p.ordered_qty;
-  $("#pi-hint").textContent = `${p.po_number} · ordered ${p.ordered_qty} at ${money(p.unit_price, p.currency)}. Billing more than ordered is flagged as a mismatch.`;
+  const vi = $("#pi-language")?.value === "vi"
+    ? " Vietnamese prints a hóa đơn GTGT that the extractor translates back to English."
+    : "";
+  $("#pi-hint").textContent = `${p.po_number} · ordered ${p.ordered_qty} at ${money(p.unit_price, p.currency)}. Billing more than ordered is flagged as a mismatch.${vi}`;
 }
 
 $("#pi-product")?.addEventListener("change", () => updateProductHint(true));
+$("#pi-language")?.addEventListener("change", () => updateProductHint(false));
 $("#pi-download")?.addEventListener("click", (e) => {
   e.preventDefault();
   const sku = $("#pi-product").value;
@@ -654,15 +781,17 @@ $("#product-invoice")?.addEventListener("submit", (e) => {
 let invoices = [];
 
 async function loadInvoices() {
-  const [list, pos, variants, prods, queue] = await Promise.all([
+  const [list, pos, variants, prods, queue, languages] = await Promise.all([
     api("/api/invoices"), api("/api/purchase-orders"), api("/api/invoice-variants"), api("/api/products"), api("/api/invoice-queue"),
+    api("/api/invoice-languages").catch(() => ({ en: "English" })),
   ]);
   invoices = list;
   invoiceQueue = queue;
   renderInvoices(invoices);
   renderPurchaseOrders(pos, variants);
-  const chosen = { sku: $("#pi-product")?.value, qty: $("#pi-qty")?.value, variant: $("#pi-variant")?.value };
-  renderProductInvoiceForm(prods, variants);
+  const chosen = { sku: $("#pi-product")?.value, qty: $("#pi-qty")?.value, variant: $("#pi-variant")?.value, lang: $("#pi-language")?.value };
+  renderProductInvoiceForm(prods, variants, languages);
+  if (chosen.lang && $("#pi-language")) $("#pi-language").value = chosen.lang;
   if (products.some((p) => p.sku === chosen.sku)) {
     $("#pi-product").value = chosen.sku;
     $("#pi-qty").value = chosen.qty;
@@ -688,6 +817,7 @@ async function afterInvoiceUpload(result) {
     const filled = (result.invoice.auto_filled || []).map(label);
     out.textContent = `${result.invoice.invoice_number} read from ${result.draft?.source_file || "document"} and added to the review queue (${result.invoice.match?.status || "pending"}).` +
       (filled.length ? ` Auto-filled: ${filled.join(", ")}.` : "") +
+      (result.delivery_order ? ` It matches its purchase order, so delivery order ${result.delivery_order} was created.` : "") +
       (result.saved
         ? " PDF and details saved to the database."
         : result.storage_error
@@ -790,7 +920,9 @@ function renderOrderDetail(o) {
           <button class="btn btn-outline btn-sm" id="reject-cancel">Cancel</button></div>
       </div>` : orderLocked(o) ? `<p class="muted" style="margin-top:1rem">${esc(orderLocked(o))}</p>${o.status === "approved" || o.status === "exported" ? `<div class="actions"><button type="button" class="btn btn-accent btn-sm" id="open-in-bridge">Open in SG–VN ERP Bridge →</button>${o.invoice ? `<button type="button" class="btn btn-outline btn-sm" id="open-in-inv-queue">Open in Invoice Queue →</button>` : ""}</div>` : ""}`
       : `<div class="actions"><button class="btn btn-outline" id="edit-order">Edit order / status</button>${o.status === "approved" ? `<button type="button" class="btn btn-accent btn-sm" id="open-in-bridge">Open in SG–VN ERP Bridge →</button>${o.invoice ? `<button type="button" class="btn btn-outline btn-sm" id="open-in-inv-queue">Open in Invoice Queue →</button>` : ""}` : ""}</div>`}
-    ${o.updated_at ? `<p class="muted" style="margin-top:.6rem;font-size:.8rem">Last edited by ${esc(o.updated_by)} · ${esc(fmtTime(o.updated_at))}</p>` : ""}`;
+    ${o.updated_at ? `<p class="muted" style="margin-top:.6rem;font-size:.8rem">Last edited by ${esc(o.updated_by)} · ${esc(fmtTime(o.updated_at))}</p>` : ""}
+    ${o.delivery_order ? `<p class="muted" style="margin-top:.6rem">Delivery order <a href="#delivery/all" data-open-do="${esc(o.delivery_order.do_number)}">${esc(o.delivery_order.do_number)}</a> · ${esc(label(o.delivery_order.status))}</p>` : ""}`;
+  $("[data-open-do]", $("#order-detail"))?.addEventListener("click", (e) => (highlightDo = e.currentTarget.dataset.openDo));
   $("#edit-order")?.addEventListener("click", () => renderOrderForm(o));
   $("#open-in-bridge")?.addEventListener("click", async () => {
     if (typeof selectedBridgeId !== "undefined") selectedBridgeId = o.id;
@@ -810,7 +942,8 @@ function renderOrderDetail(o) {
     const ok = await confirmModal({
       eyebrow: "Approve Transaction",
       title: `Approve ${o.order_number || o.id}?`,
-      message: `${o.transaction_id} will be marked Approved by ${by} and moved to the Review queue on the Invoices tab.`,
+      message: `${o.transaction_id} will be marked Approved by ${by} and moved to the Review queue on the Invoices tab.` +
+        (o.type === "sales" ? " A delivery order is created on the Delivery Orders page." : ""),
       confirmText: "Approve",
     });
     if (!ok) return;
@@ -1527,7 +1660,53 @@ $$("form[data-upload]").forEach((form) => {
     }
   }
 
+  // Several invoices at once go to the batch endpoint in one request.
+  async function processBatch(files) {
+    const ok = await confirmModal({
+      eyebrow: "Batch Upload",
+      title: files.length === 1 ? `Upload ${files[0].name}?` : `Upload ${files.length} files?`,
+      message: "Each file (and each PDF or image inside a ZIP) is extracted, translated if it is Vietnamese, and matched against its PO.",
+      confirmText: "Upload all",
+    });
+    if (!ok) return;
+    const body = new FormData();
+    files.forEach((f) => body.append("files", f));
+    out.hidden = false;
+    out.textContent = `Processing ${files.length} file(s)...`;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Processing...";
+    }
+    try {
+      const res = await api("/api/invoices/upload-batch", { method: "POST", body });
+      const s = res.summary;
+      const counts = Object.entries(s).filter(([k]) => k !== "files").map(([k, v]) => `${v} ${label(k)}`).join(", ");
+      out.textContent = `Batch done: ${s.files} files (${counts}).\n\n` + res.results
+        .map((r) => `${r.file}: ${r.status === "added" ? `${r.invoice_number} → ${r.match}${r.language === "vi" ? " (Vietnamese, translated)" : ""}` : r.status}` +
+          (r.error ? ` – ${r.error}` : r.status === "draft" ? ` – ${r.note || "not every field could be read"}` : ""))
+        .join("\n");
+      await loadInvoices();
+      fileInput.value = "";
+      if (lbl) lbl.innerHTML = defaultLabelHtml;
+    } catch (err) {
+      out.textContent = `Batch upload failed: ${err.message}\n${OFFLINE_HINT}`;
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Upload";
+      }
+    }
+  }
+  // Several files, or one .zip of mixed documents, go to the batch endpoint.
+  const isBatch = () => fileInput.multiple && form.dataset.upload === "/api/invoices/upload" &&
+    (fileInput.files.length > 1 || [...fileInput.files].some((f) => /\.zip$/i.test(f.name)));
+
   fileInput.addEventListener("change", () => {
+    if (isBatch()) {
+      if (lbl) lbl.innerHTML = `<strong>${fileInput.files.length} files</strong>`;
+      processBatch([...fileInput.files]);
+      return;
+    }
     const file = fileInput.files[0];
     if (lbl) {
       lbl.innerHTML = file ? `<strong>${esc(file.name)}</strong>` : defaultLabelHtml;
@@ -1563,6 +1742,7 @@ $$("form[data-upload]").forEach((form) => {
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (isBatch()) return processBatch([...fileInput.files]);
     const file = fileInput.files[0];
     if (!file) {
       fileInput.click();
@@ -1573,5 +1753,5 @@ $$("form[data-upload]").forEach((form) => {
 });
 
 // Init
-const LOADERS = { documents: loadDocuments, invoices: loadInvoices, orders: loadOrders, projects: loadProjects, planning: loadPlanning };
+const LOADERS = { documents: loadDocuments, invoices: loadInvoices, orders: loadOrders, delivery: loadDelivery, projects: loadProjects, planning: loadPlanning };
 showTab(true);

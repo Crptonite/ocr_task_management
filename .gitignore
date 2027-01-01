@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+invoice/GoogleDriveSetup.exe
 
 # next.js
 /.next/

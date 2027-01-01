@@ -7,6 +7,10 @@ from datetime import date
 
 from fpdf import FPDF
 
+from app.ai import config
+from app.services import vietnamese
+from app.services.pdf_fonts import unicode_pdf
+
 GST_RATE = 0.09  # Singapore suppliers charge GST; overseas suppliers do not
 
 VARIANTS = {
@@ -15,12 +19,16 @@ VARIANTS = {
     "qty": "First line billed 10% more units than ordered",
     "tax": "GST amount wrong",
 }
+VN_VAT_RATE = 0.10  # standard Vietnamese VAT; exports to Koda are zero-rated
+LANGUAGES = {"en": "English", "vi": "Tiếng Việt (Vietnamese)"}
 
 
-def invoice_from_po(po: dict, variant: str = "clean", invoice_date: date | None = None) -> dict:
+def invoice_from_po(po: dict, variant: str = "clean", invoice_date: date | None = None, language: str = "en") -> dict:
     """Build the invoice data a supplier would send for this PO."""
     if variant not in VARIANTS:
         raise ValueError(f"Unknown variant {variant!r}")
+    if language not in LANGUAGES:
+        raise ValueError(f"Unknown language {language!r}")
     lines = [dict(line) for line in po["lines"]]
     if variant == "price":
         lines[0]["unit_price"] = round(lines[0]["unit_price"] * 1.05, 2)
@@ -33,13 +41,18 @@ def invoice_from_po(po: dict, variant: str = "clean", invoice_date: date | None 
     tax_rate = GST_RATE if po["currency"] == "SGD" else 0.0
     tax_amount = round(subtotal * tax_rate, 2)
     if variant == "tax":
-        tax_rate = tax_rate or GST_RATE
+        tax_rate = tax_rate or (VN_VAT_RATE if language == "vi" else GST_RATE)
         tax_amount = round(subtotal * tax_rate * 0.5, 2)  # supplier halved the GST
 
     # Same PO + variant always gives the same number, so re-uploading triggers the duplicate check.
     suffix = po["po_number"].split("-")[-1]
-    return {
-        "invoice_number": f"INV-{suffix}-{variant.upper()}",
+    if language == "vi":
+        for line in lines:
+            line["description_vi"] = vietnamese.to_vietnamese(line["description"])
+    extra = {"language": "vi", "seller_tax_code": config.section("vietnamese").get("tax_codes", {}).get(po["supplier"], "0300000000")} \
+        if language == "vi" else {}
+    return extra | {
+        "invoice_number": f"INV-{suffix}-{variant.upper()}" + ("-VI" if language == "vi" else ""),
         "po_number": po["po_number"],
         "supplier": po["supplier"],
         "invoice_date": (invoice_date or date.today()).isoformat(),
@@ -53,6 +66,8 @@ def invoice_from_po(po: dict, variant: str = "clean", invoice_date: date | None 
 
 
 def render_invoice_pdf(inv: dict) -> bytes:
+    if inv.get("language") == "vi":
+        return render_vietnamese_invoice_pdf(inv)
     pdf = FPDF(format="A4")
     pdf.set_auto_page_break(True, margin=20)
     pdf.add_page()
@@ -108,4 +123,67 @@ def render_invoice_pdf(inv: dict) -> bytes:
     pdf.set_text_color(110)
     pdf.multi_cell(0, 4, "Payment terms: 30 days from invoice date. Please quote the invoice number with payment.\n"
                          "Generated test document - not a real invoice.")
+    return bytes(pdf.output())
+
+
+def render_vietnamese_invoice_pdf(inv: dict) -> bytes:
+    """A Vietnamese VAT invoice (hóa đơn GTGT): Vietnamese labels, 1.234,50 numbers, 'Ngày .. tháng .. năm' date."""
+    L = config.section("vietnamese")["labels"]
+    pdf, font, t = unicode_pdf()
+    pdf.set_auto_page_break(True, margin=20)
+    pdf.add_page()
+    pdf.set_margins(18, 18, 18)
+
+    # Line 1 is the seller's Vietnamese legal name; the extractor translates it back to the English name.
+    pdf.set_font(font, "B", 14)
+    pdf.cell(0, 8, t(vietnamese.company_vi(inv["supplier"])), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(font, "", 9)
+    pdf.cell(0, 5, t(f"{L['tax_code']}: {inv['seller_tax_code']}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(5)
+
+    pdf.set_font(font, "B", 17)
+    pdf.cell(0, 9, t(L["title"]), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(font, "", 9)
+    pdf.cell(0, 5, t(L["subtitle"]), align="C", new_x="LMARGIN", new_y="NEXT")
+    d = date.fromisoformat(inv["invoice_date"])
+    pdf.cell(0, 5, t(vietnamese.format_date(d)), align="C", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+
+    pdf.set_font(font, "", 10)
+    for label, value in [
+        (L["invoice_number"], inv["invoice_number"]),
+        (L["po_number"], inv["po_number"]),
+        (L["currency"], inv["currency"]),
+        (L["buyer"], "Koda Ltd, Singapore"),
+    ]:
+        pdf.cell(0, 6, t(f"{label}: {value}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(5)
+
+    widths = [28, 72, 20, 27, 27]
+    pdf.set_font(font, "B", 9)
+    pdf.set_fill_color(235, 231, 225)
+    for w, head, align in zip(widths, [L["sku"], L["description"], L["qty"], L["unit_price"], L["amount"]], "LLRRR"):
+        pdf.cell(w, 8, t(head), border="B", align=align, fill=True)
+    pdf.ln()
+    pdf.set_font(font, "", 9)
+    for line in inv["lines"]:
+        cells = [line["sku"], line.get("description_vi") or line["description"], vietnamese.format_number(line["qty"], 0),
+                 vietnamese.format_number(line["unit_price"]), vietnamese.format_number(line["amount"])]
+        for w, text, align in zip(widths, cells, "LLRRR"):
+            pdf.cell(w, 7, t(text), border="B", align=align)
+        pdf.ln()
+    pdf.ln(4)
+
+    label_w = sum(widths[:-1])
+    rate = f"{inv['tax_rate'] * 100:g}"
+    for label, amount, bold in [(L["subtotal"], inv["subtotal"], False), (f"{L['tax']} ({rate}%)", inv["tax_amount"], False),
+                                (L["total"], inv["total"], True)]:
+        pdf.set_font(font, "B" if bold else "", 10)
+        pdf.cell(label_w, 7, t(f"{label}:"), align="R")
+        pdf.cell(widths[-1], 7, vietnamese.format_number(amount), align="R", new_x="LMARGIN", new_y="NEXT")
+
+    pdf.ln(10)
+    pdf.set_font(font, "", 8)
+    pdf.set_text_color(110)
+    pdf.multi_cell(0, 4, t(L["footer"]))
     return bytes(pdf.output())

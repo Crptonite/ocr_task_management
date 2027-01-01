@@ -24,7 +24,7 @@ from sqlalchemy import Engine, create_engine, delete, select, text
 from sqlalchemy.orm import Session
 
 from app import store
-from app.models import (Base, CatalogItem, Demand, InboundDelivery, Material, Member, Order, Product, Project,
+from app.models import (Base, CatalogItem, DeliveryOrder, Demand, InboundDelivery, Material, Member, Order, Product, Project,
                         PurchaseOrder, SupplierInvoice, Task)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -37,6 +37,7 @@ PG_SCHEMA = "workspace"
 COLLECTIONS = [
     ("erp", "purchase_orders", PurchaseOrder, "list"),
     ("erp", "invoices", SupplierInvoice, "list"),
+    ("erp", "delivery_orders", DeliveryOrder, "list"),
     ("orders", "catalog", CatalogItem, "list"),
     ("orders", "orders", Order, "list"),
     ("projects", "members", Member, "names"),
