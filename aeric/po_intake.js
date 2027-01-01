@@ -5,18 +5,22 @@ let intakeResult = null;
 let intakeFile = null;
 let intakeSourceLabel = "manual entry";
 let intakeTimer = null;
-let intakeValidateSeq = 0;  
+let intakeValidateSeq = 0;
+let activeInboxItemId = null;
+let inboxItems = [];
+let inboxPollTimer = null;
 
 // Scoped layout fixes kept in aeric/ (shared styles.css is locked): honour [hidden] on the empty state
 // and stop the wide line-item table from pushing the panel past the viewport.
 (function injectIntakeStyles() {
   const style = document.createElement("style");
   style.textContent = `
-    .intake-empty[hidden], #intake-workspace[hidden] { display: none !important; }
+    .intake-empty[hidden], #intake-workspace[hidden], #intake-confidence-bar[hidden], #pa-setup-modal[hidden] { display: none !important; }
     .intake-grid > *, .intake-panel, #intake-workspace { min-width: 0; max-width: 100%; }
     .intake-table { display: block; max-width: 100%; overflow-x: auto; }
     .intake-fields { min-width: 0; }
     .intake-fields input, .intake-fields select { min-width: 0; max-width: 100%; }
+    #intake-fields .f-group label { display: flex; align-items: center; gap: .25rem; }
     .intake-table input[name="sku"] { min-width: 130px; }
     .intake-table input[name="description"] { min-width: 210px; }
     [data-theme="dark"] .modal-box, [data-theme="dark"] .intake-panel { color-scheme: dark; }
@@ -30,6 +34,180 @@ let intakeValidateSeq = 0;
     .nav-search-item { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: .5rem .65rem; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
     .nav-search-item:hover, .nav-search-item.active { background: var(--accent-soft); color: var(--accent); }
     .nav-search-group { font-size: .66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); white-space: nowrap; }
+
+    /* Scoped Aeric 6a Power Automate Email Inbox (.pa-*) & Confidence UI (.conf-*) */
+    #ord-intake .pa-panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 1rem 1.2rem;
+      margin-bottom: 1.2rem;
+      display: grid;
+      gap: .8rem;
+    }
+    #ord-intake .pa-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .75rem;
+    }
+    #ord-intake .pa-title-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+    #ord-intake .pa-title-wrap h3 { font-size: .95rem; font-weight: 700; margin: 0; color: var(--text); }
+    #ord-intake .pa-tag {
+      font-size: .66rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .09em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: 999px;
+      padding: .14rem .55rem;
+      white-space: nowrap;
+    }
+    #ord-intake .pa-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    #ord-intake .pa-sim-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+    #ord-intake #pa-sim-select {
+      font: inherit;
+      font-size: .76rem;
+      padding: .34rem .55rem;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--text);
+      max-width: 240px;
+    }
+    #ord-intake .pa-list { display: grid; gap: .45rem; max-height: 240px; overflow-y: auto; }
+    #ord-intake .pa-empty {
+      border: 1px dashed var(--line);
+      background: var(--surface-2);
+      border-radius: var(--radius);
+      padding: .85rem 1rem;
+      font-size: .8rem;
+      color: var(--muted);
+    }
+    #ord-intake .pa-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .85rem;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: .6rem .8rem;
+      transition: border-color .15s, background .15s;
+    }
+    #ord-intake .pa-row:hover { border-color: var(--accent-border); }
+    #ord-intake .pa-row.active { border-color: var(--accent); background: var(--accent-soft); }
+    #ord-intake .pa-row-main { min-width: 0; display: grid; gap: .18rem; flex: 1; }
+    #ord-intake .pa-row-subject { font-size: .84rem; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #ord-intake .pa-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; font-size: .74rem; color: var(--muted); }
+    #ord-intake .pa-att {
+      font-size: .66rem;
+      font-weight: 600;
+      padding: .08rem .4rem;
+      border-radius: var(--radius);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--text);
+    }
+    #ord-intake .pa-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; flex-shrink: 0; }
+    #ord-intake .pa-status-pill {
+      font-size: .66rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      padding: .14rem .48rem;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    #ord-intake .pa-status-pill.pending_review { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+    #ord-intake .pa-status-pill.queued { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
+
+    #ord-intake .conf-bar-wrap {
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: .7rem .9rem;
+      display: grid;
+      gap: .45rem;
+    }
+    #ord-intake .conf-bar-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .5rem;
+    }
+    #ord-intake .conf-bar-left { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+    #ord-intake .conf-label { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+    #ord-intake .conf-score { font-size: .95rem; font-weight: 700; color: var(--text); }
+    #ord-intake .conf-breakdown { font-size: .74rem; color: var(--muted); }
+    #ord-intake .conf-track { height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+    #ord-intake .conf-fill { height: 100%; border-radius: 999px; transition: width .22s ease; }
+    #ord-intake .conf-fill.high { background: var(--ok); }
+    #ord-intake .conf-fill.medium { background: var(--warn); }
+    #ord-intake .conf-fill.low { background: var(--bad); }
+
+    #ord-intake .conf-pill {
+      font-size: .68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      padding: .14rem .5rem;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    #ord-intake .conf-tag {
+      margin-left: auto;
+      font-size: .64rem;
+      font-weight: 700;
+      padding: .08rem .38rem;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      letter-spacing: .03em;
+      text-transform: none;
+      white-space: nowrap;
+    }
+    #ord-intake .conf-pill.high, #ord-intake .conf-tag.high { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
+    #ord-intake .conf-pill.medium, #ord-intake .conf-tag.medium { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+    #ord-intake .conf-pill.low, #ord-intake .conf-tag.low { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-border); }
+
+    #pa-setup-modal .pa-setup-grid { display: grid; gap: .85rem; }
+    #pa-setup-modal .pa-block { display: grid; gap: .35rem; }
+    #pa-setup-modal .pa-block-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    #pa-setup-modal .pa-block-label { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+    #pa-setup-modal .pa-code {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: .65rem .75rem;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: .74rem;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+      color: var(--text);
+    }
+    #pa-setup-modal .pa-steps {
+      padding-left: 1.2rem;
+      display: grid;
+      gap: .35rem;
+      font-size: .82rem;
+      color: var(--muted);
+    }
+    #pa-setup-modal .pa-steps strong { color: var(--text); }
+
+    @media (max-width: 720px) {
+      #ord-intake .pa-row { flex-direction: column; align-items: flex-start; }
+      #ord-intake .pa-row-actions { width: 100%; justify-content: flex-start; }
+      #ord-intake #pa-sim-select { max-width: 100%; }
+    }
   `;
   document.head.appendChild(style);
 
@@ -87,6 +265,220 @@ function matchBadgeLabel(m) {
   return "Unknown SKU";
 }
 
+function renderConfidenceBar(conf) {
+  const bar = $("#intake-confidence-bar");
+  if (!bar) return;
+  if (!conf) {
+    bar.hidden = true;
+    bar.innerHTML = "";
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round((conf.overall ?? 0) * 100)));
+  const tier = conf.tier || (pct >= 85 ? "high" : pct >= 60 ? "medium" : "low");
+  const tierLabel = tier === "high" ? "High Confidence" : tier === "medium" ? "Medium Confidence" : "Low Confidence";
+  bar.hidden = false;
+  bar.innerHTML = `
+    <div class="conf-bar-head">
+      <div class="conf-bar-left">
+        <span class="conf-label">Extraction Confidence</span>
+        <span class="conf-score">${pct}%</span>
+        <span class="conf-pill ${esc(tier)}">${esc(tierLabel)}</span>
+      </div>
+      <span class="conf-breakdown">${esc(conf.breakdown || "")}</span>
+    </div>
+    <div class="conf-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Overall PO extraction confidence">
+      <div class="conf-fill ${esc(tier)}" style="width:${pct}%"></div>
+    </div>
+  `;
+}
+
+function renderInboxRows() {
+  const list = $("#pa-inbox-list");
+  if (!list) return;
+  if (!inboxItems.length) {
+    list.innerHTML = `<div class="pa-empty">No captured emails yet. Connect Microsoft Power Automate or click <strong>+ Simulate Email</strong> to test live auto-extraction.</div>`;
+    return;
+  }
+  list.innerHTML = inboxItems
+    .map((item) => {
+      const pct = Math.round((item.confidence?.overall ?? 0) * 100);
+      const tier = item.confidence?.tier || (pct >= 85 ? "high" : pct >= 60 ? "medium" : "low");
+      const timeStr = item.received_at ? new Date(item.received_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+      const statusLabel = item.status === "queued" ? `Queued${item.linked_order_id ? ` · ${item.linked_order_id}` : ""}` : "Pending Review";
+      const activeCls = activeInboxItemId === item.id ? " active" : "";
+      return `<div class="pa-row${activeCls}" data-inbox-row="${esc(item.id)}">
+        <div class="pa-row-main">
+          <div class="pa-row-subject">${esc(item.subject || "(No subject)")}</div>
+          <div class="pa-row-meta">
+            <span>${esc(item.sender || "unknown")}</span>
+            ${timeStr ? `<span>· ${esc(timeStr)}</span>` : ""}
+            ${item.po_number ? `<span>· PO ${esc(item.po_number)}</span>` : ""}
+            ${item.attachment_name ? `<span class="pa-att">${esc(item.attachment_name)}</span>` : ""}
+            ${item.received_source === "simulated" ? `<span class="pa-att">Simulated</span>` : ""}
+          </div>
+        </div>
+        <div class="pa-row-actions">
+          <span class="conf-pill ${esc(tier)}" title="${esc(item.confidence?.breakdown || "")}">${pct}% ${esc(tier)}</span>
+          <span class="pa-status-pill ${esc(item.status)}">${esc(statusLabel)}</span>
+          <button type="button" class="btn btn-outline btn-sm" data-open-inbox="${esc(item.id)}">Open in Editor</button>
+          <button type="button" class="icon-btn link" data-delete-inbox="${esc(item.id)}" title="Dismiss email" aria-label="Dismiss email ${esc(item.subject || item.id)}">✕</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function getPaJsonTemplate() {
+  return JSON.stringify(
+    {
+      from: "@{triggerOutputs()?['body/from']}",
+      subject: "@{triggerOutputs()?['body/subject']}",
+      body: "@{triggerOutputs()?['body/body']}",
+      received_at: "@{triggerOutputs()?['body/receivedDateTime']}",
+      message_id: "@{triggerOutputs()?['body/id']}",
+      attachments: [
+        {
+          name: "@{items('Apply_to_each')?['name']}",
+          content_type: "@{items('Apply_to_each')?['contentType']}",
+          content_bytes: "@{outputs('Get_Attachment_(V2)')?['body/contentBytes']}",
+        },
+      ],
+    },
+    null,
+    2
+  );
+}
+
+function ensureIntakeEnhancements() {
+  const section = $("#ord-intake");
+  if (!section || $("#pa-inbox-panel")) return;
+
+  const grid = $(".intake-grid", section);
+  if (grid) {
+    const panel = document.createElement("div");
+    panel.id = "pa-inbox-panel";
+    panel.className = "pa-panel";
+    panel.innerHTML = `
+      <div class="pa-head">
+        <div class="pa-title-wrap">
+          <h3>Auto Email Grab Inbox</h3>
+          <span class="pa-tag">Power Automate</span>
+          <span class="pill ready" id="pa-pending-pill">0 pending</span>
+        </div>
+        <div class="pa-controls">
+          <div class="pa-sim-group">
+            <select id="pa-sim-select" aria-label="Simulated Power Automate email scenario">
+              <option value="outlook_clean">Outlook HTML PO (Pottery Barn)</option>
+              <option value="outlook_typo">Outlook SKU Typo &amp; TBC Port (Costco)</option>
+              <option value="outlook_attachment">Outlook + CSV Attachment (West Elm)</option>
+            </select>
+            <button type="button" class="btn btn-accent btn-sm" id="pa-sim-btn">+ Simulate Email</button>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm" id="pa-setup-btn">Power Automate Setup</button>
+          <button type="button" class="btn btn-outline btn-sm" id="pa-refresh-btn">Refresh</button>
+        </div>
+      </div>
+      <div id="pa-inbox-list" class="pa-list"></div>
+    `;
+    section.insertBefore(panel, grid);
+  }
+
+  const summary = $("#intake-summary");
+  if (summary && !$("#intake-confidence-bar")) {
+    const bar = document.createElement("div");
+    bar.id = "intake-confidence-bar";
+    bar.className = "conf-bar-wrap";
+    bar.hidden = true;
+    summary.insertAdjacentElement("afterend", bar);
+  }
+
+  if (!$("#pa-setup-modal")) {
+    const modal = document.createElement("div");
+    modal.className = "modal-backdrop";
+    modal.id = "pa-setup-modal";
+    modal.hidden = true;
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "pa-setup-title");
+    modal.innerHTML = `
+      <div class="modal-box modal-wide">
+        <div class="email-modal-head">
+          <div>
+            <p class="modal-eyebrow">6a Auto Email Grabbing</p>
+            <h3 id="pa-setup-title">Connect Microsoft Power Automate</h3>
+          </div>
+          <span class="pill ready" id="pa-auth-pill">Demo Open</span>
+        </div>
+        <div class="pa-setup-grid">
+          <div class="pa-block">
+            <div class="pa-block-head">
+              <span class="pa-block-label">Webhook Endpoint (HTTP POST)</span>
+              <button type="button" class="btn btn-outline btn-sm" id="pa-copy-url">Copy URL</button>
+            </div>
+            <pre class="pa-code" id="pa-webhook-url"></pre>
+          </div>
+          <div class="pa-block">
+            <span class="pa-block-label">Headers</span>
+            <pre class="pa-code">Content-Type: application/json
+X-Webhook-Secret: &lt;optional POWER_AUTOMATE_WEBHOOK_SECRET&gt;</pre>
+          </div>
+          <div class="pa-block">
+            <div class="pa-block-head">
+              <span class="pa-block-label">JSON Body Template (Power Automate Dynamic Content)</span>
+              <button type="button" class="btn btn-outline btn-sm" id="pa-copy-json">Copy JSON</button>
+            </div>
+            <pre class="pa-code" id="pa-json-template"></pre>
+          </div>
+          <div class="pa-block">
+            <span class="pa-block-label">4-Step Setup Guide</span>
+            <ol class="pa-steps">
+              <li><strong>Create Automated Cloud Flow</strong> using trigger <em>When a new email arrives (V3)</em> (Outlook or Gmail), filtered on Subject containing <code>PO</code> or <code>Purchase Order</code>.</li>
+              <li><strong>Collect Attachments (Optional)</strong> with <em>Get Attachment (V2)</em> to pass base64 <code>contentBytes</code> for PDF, CSV, TXT, or image POs.</li>
+              <li><strong>Add HTTP Action (POST)</strong> pointing to the Webhook URL above with the headers and JSON body template.</li>
+              <li><strong>Auto-Extract &amp; Review:</strong> Incoming buyer POs are deduplicated by <code>message_id</code>, scored for confidence, and appear live in the Auto Email Grab Inbox.</li>
+            </ol>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-outline" id="pa-setup-close">Close</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+    $("#pa-json-template").textContent = getPaJsonTemplate();
+  }
+}
+
+async function loadEmailInbox({ silent = false } = {}) {
+  if (!$("#pa-inbox-panel")) return;
+  try {
+    const data = await api("/api/po-intake/inbox");
+    inboxItems = data.items || [];
+    const pending = data.counts?.pending_review ?? 0;
+    const pill = $("#pa-pending-pill");
+    if (pill) {
+      pill.textContent = `${pending} pending`;
+      pill.className = `pill ${pending > 0 ? "needs_attention" : "ready"}`;
+    }
+    const authPill = $("#pa-auth-pill");
+    if (authPill) {
+      authPill.textContent = data.webhook_secret_configured ? "Secret Required" : "Demo Open";
+      authPill.className = `pill ${data.webhook_secret_configured ? "needs_attention" : "ready"}`;
+    }
+    const select = $("#pa-sim-select");
+    if (select && Array.isArray(data.scenarios) && data.scenarios.length) {
+      const prev = select.value;
+      select.innerHTML = data.scenarios
+        .map((s) => `<option value="${esc(s.id)}" title="${esc(s.hint || "")}">${esc(s.label)}</option>`)
+        .join("");
+      if (data.scenarios.some((s) => s.id === prev)) select.value = prev;
+    }
+    renderInboxRows();
+  } catch (err) {
+    if (!silent) await noticeModal("Inbox Load Failed", err.message, "Email Inbox Error");
+  }
+}
+
 function renderIntake(res) {
   intakeResult = res;
   $("#intake-empty").hidden = true;
@@ -113,6 +505,8 @@ function renderIntake(res) {
     <div class="sum-card"><span>PO Total</span><strong>${money(s.total ?? 0, cur)}</strong></div>
   `;
 
+  renderConfidenceBar(res.confidence);
+
   // Issues & parser warning banner
   const alertsEl = $("#intake-alerts");
   const issues = res.issues || [];
@@ -130,13 +524,14 @@ function renderIntake(res) {
     alertsEl.innerHTML = "";
   }
 
-  // Header inputs + field validation highlights
+  // Header inputs + field validation highlights + per-field confidence badges
   const po = res.po || {};
   const fields = res.fields || {};
   INTAKE_FIELDS.forEach((key) => {
     const input = $(`[data-po-field="${key}"]`);
     const group = $(`#intake-fields [data-field="${key}"]`);
     const msgEl = $(`#intake-fields [data-msg="${key}"]`);
+    const labelEl = group ? $("label", group) : null;
     if (input) input.value = po[key] ?? "";
     const f = fields[key] || { state: "ok", message: "" };
     if (group) {
@@ -144,6 +539,18 @@ function renderIntake(res) {
       if (f.state === "missing" || f.state === "invalid") group.classList.add("field-error");
       else if (f.state === "warning") group.classList.add("field-warn");
       else group.classList.add("field-ok");
+    }
+    if (labelEl && f.confidence) {
+      let badge = $(".conf-tag", labelEl);
+      if (!badge) {
+        badge = document.createElement("span");
+        labelEl.appendChild(badge);
+      }
+      const fpct = Math.round((f.confidence.score ?? 0) * 100);
+      const ftier = f.confidence.tier || (fpct >= 85 ? "high" : fpct >= 60 ? "medium" : "low");
+      badge.className = `conf-tag ${ftier}`;
+      badge.textContent = `${fpct}%`;
+      badge.title = f.confidence.reason || "";
     }
     if (msgEl) msgEl.textContent = f.message || "";
   });
@@ -158,6 +565,9 @@ function renderIntake(res) {
           const hasErr = (line.problems || []).some((p) => p.level === "error");
           const canAccept = m.suggested_sku && m.status !== "exact";
           const hint = m.message || (m.suggested_name ? m.suggested_name : "");
+          const linePct = line.confidence ? Math.round((line.confidence.score ?? 0) * 100) : null;
+          const matchPct = Math.round((m.confidence ?? 0) * 100);
+          const showLineConf = linePct !== null && linePct !== matchPct;
           return `<tr data-line-idx="${idx}" class="${hasErr ? "row-bad" : ""}">
             <td>${idx + 1}</td>
             <td><input name="sku" value="${esc(line.sku || "")}" placeholder="e.g. KD-CH-2047" maxlength="40" aria-label="SKU line ${idx + 1}" /></td>
@@ -165,6 +575,7 @@ function renderIntake(res) {
               <div class="sku-match-cell">
                 <span class="match-chip ${esc(m.status)}">${esc(matchBadgeLabel(m))}</span>
                 ${hint ? `<span class="match-hint">${esc(hint)}</span>` : ""}
+                ${showLineConf ? `<span class="match-hint">Line conf: ${linePct}%</span>` : ""}
                 ${canAccept ? `<button type="button" class="btn-accept-sku" data-accept-sku="${esc(m.suggested_sku)}" data-accept-name="${esc(m.suggested_name || "")}" data-accept-price="${m.list_price ?? ""}">Accept ${esc(m.suggested_sku)}</button>` : ""}
               </div>
             </td>
@@ -246,6 +657,8 @@ async function loadIntakeSamples() {
       $$(".chip", wrap).forEach((c) => c.classList.remove("active"));
       btn.classList.add("active");
       intakeFile = null;
+      activeInboxItemId = null;
+      renderInboxRows();
       if ($("#intake-file")) $("#intake-file").value = "";
       $("#intake-file-name").textContent = "Drop a PO file here or click to browse";
       $("#intake-raw-text").value = sample.text;
@@ -255,11 +668,105 @@ async function loadIntakeSamples() {
 }
 
 function wireIntakeEvents() {
+  ensureIntakeEnhancements();
   const dz = $("#intake-dropzone");
   const fileIn = $("#intake-file");
   const browseBtn = $("#intake-browse-btn");
   if (!dz || dz.dataset.wired) return;
   dz.dataset.wired = "1";
+
+  const copyWithFeedback = async (btn, text, defaultLabel) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      btn.textContent = "Copied";
+      setTimeout(() => (btn.textContent = defaultLabel), 1600);
+    } catch {
+      btn.textContent = "Copy Failed";
+      setTimeout(() => (btn.textContent = defaultLabel), 1600);
+    }
+  };
+
+  $("#pa-sim-btn")?.addEventListener("click", async () => {
+    const btn = $("#pa-sim-btn");
+    const scenario = $("#pa-sim-select")?.value || "outlook_clean";
+    btn.disabled = true;
+    btn.textContent = "Grabbing...";
+    try {
+      const data = await api("/api/po-intake/inbox/simulate", {
+        method: "POST",
+        body: JSON.stringify({ scenario }),
+      });
+      activeInboxItemId = data.item.id;
+      intakeFile = null;
+      intakeSourceLabel = data.item.attachment_name || data.item.subject || "Power Automate email";
+      $$("#intake-sample-chips .chip").forEach((c) => c.classList.remove("active"));
+      await loadEmailInbox({ silent: true });
+      renderIntake(data.result);
+    } catch (err) {
+      await noticeModal("Simulation Failed", err.message, "Email Grab Error");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "+ Simulate Email";
+    }
+  });
+
+  $("#pa-refresh-btn")?.addEventListener("click", () => loadEmailInbox());
+  $("#pa-setup-btn")?.addEventListener("click", () => {
+    $("#pa-webhook-url").textContent = `${location.origin}/api/po-intake/webhooks/power-automate`;
+    $("#pa-json-template").textContent = getPaJsonTemplate();
+    $("#pa-setup-modal").hidden = false;
+  });
+  $("#pa-setup-close")?.addEventListener("click", () => ($("#pa-setup-modal").hidden = true));
+  $("#pa-setup-modal")?.addEventListener("click", (e) => {
+    if (e.target.id === "pa-setup-modal") $("#pa-setup-modal").hidden = true;
+  });
+  $("#pa-copy-url")?.addEventListener("click", (e) =>
+    copyWithFeedback(e.currentTarget, $("#pa-webhook-url").textContent, "Copy URL")
+  );
+  $("#pa-copy-json")?.addEventListener("click", (e) =>
+    copyWithFeedback(e.currentTarget, $("#pa-json-template").textContent, "Copy JSON")
+  );
+
+  $("#pa-inbox-list")?.addEventListener("click", async (e) => {
+    const openBtn = e.target.closest("[data-open-inbox]");
+    if (openBtn) {
+      const id = openBtn.dataset.openInbox;
+      try {
+        const data = await api(`/api/po-intake/inbox/${encodeURIComponent(id)}`);
+        activeInboxItemId = id;
+        intakeFile = null;
+        intakeSourceLabel = data.item.attachment_name || data.item.subject || "Power Automate email";
+        $$("#intake-sample-chips .chip").forEach((c) => c.classList.remove("active"));
+        renderInboxRows();
+        renderIntake(data.result);
+        $("#intake-editor-panel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } catch (err) {
+        await noticeModal("Could Not Open Email", err.message, "Email Inbox Error");
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-delete-inbox]");
+    if (delBtn) {
+      const id = delBtn.dataset.deleteInbox;
+      try {
+        await api(`/api/po-intake/inbox/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (activeInboxItemId === id) activeInboxItemId = null;
+        await loadEmailInbox({ silent: true });
+      } catch (err) {
+        await noticeModal("Dismiss Failed", err.message, "Email Inbox Error");
+      }
+    }
+  });
+
+  loadEmailInbox({ silent: true });
+  if (!inboxPollTimer) {
+    inboxPollTimer = setInterval(() => {
+      const section = $("#ord-intake");
+      if (!document.hidden && section && section.offsetParent !== null) {
+        loadEmailInbox({ silent: true });
+      }
+    }, 10000);
+  }
 
   const pickFile = (file) => {
     if (!file) return;
@@ -269,6 +776,8 @@ function wireIntakeEvents() {
       return;
     }
     intakeFile = file;
+    activeInboxItemId = null;
+    renderInboxRows();
     $("#intake-file-name").textContent = file.name;
     $$("#intake-sample-chips .chip").forEach((c) => c.classList.remove("active"));
     parseIntakeSource({ file });
@@ -319,6 +828,8 @@ function wireIntakeEvents() {
 
   $("#intake-blank-btn")?.addEventListener("click", async () => {
     intakeFile = null;
+    activeInboxItemId = null;
+    renderInboxRows();
     $("#intake-file").value = "";
     $("#intake-file-name").textContent = "Drop a PO file here or click to browse";
     $("#intake-raw-text").value = "";
@@ -332,6 +843,9 @@ function wireIntakeEvents() {
   $("#intake-reset-btn")?.addEventListener("click", () => {
     intakeResult = null;
     intakeFile = null;
+    activeInboxItemId = null;
+    renderInboxRows();
+    renderConfidenceBar(null);
     if ($("#intake-file")) $("#intake-file").value = "";
     $("#intake-file-name").textContent = "Drop a PO file here or click to browse";
     $("#intake-raw-text").value = "";
@@ -452,6 +966,15 @@ function wireIntakeEvents() {
         method: "POST",
         body: JSON.stringify({ ...payload, created_by: by, source: intakeSourceLabel }),
       });
+      if (activeInboxItemId) {
+        const queuedEmailId = activeInboxItemId;
+        activeInboxItemId = null;
+        await api(`/api/po-intake/inbox/${encodeURIComponent(queuedEmailId)}/mark-queued`, {
+          method: "POST",
+          body: JSON.stringify({ order_id: out.order.id }),
+        }).catch(() => {});
+        await loadEmailInbox({ silent: true });
+      }
       selectedOrderId = out.order.id;
       await loadOrders();
       await noticeModal("PO Queued", `${out.order.order_number} has been validated and added to the Order Queue (${out.order.id}).`, "Sent to Queue");

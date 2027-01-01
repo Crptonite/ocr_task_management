@@ -19,6 +19,15 @@ REQUIRED = {
 }
 ASK_BUYER = {"port", "delivery_date", "order_date"}  # fields only the buyer can supply
 PRICE_DEVIATION = 0.10
+METHOD_CONFIDENCE = {"rules": 0.98, "manual": 1.0, "hybrid": 0.86, "ai": 0.82, "ocr": 0.78}
+
+
+def confidence_tier(score: float) -> str:
+    if score >= 0.85:
+        return "high"
+    if score >= 0.60:
+        return "medium"
+    return "low"
 
 
 # ---------- Fuzzy SKU matcher ----------
@@ -133,8 +142,17 @@ def normalize_lines(lines: list[dict]) -> list[dict]:
     return out
 
 
-def validate_po(po: dict, catalog: list[dict], existing_orders: list[dict] | None = None) -> dict:
-    """Field states, per-line SKU matches and a flat issue list. Errors block submission."""
+def validate_po(
+    po: dict,
+    catalog: list[dict],
+    existing_orders: list[dict] | None = None,
+    field_confidence: dict | None = None,
+    method: str = "rules",
+) -> dict:
+    """Field states, per-line SKU matches, explainable confidence scores and a flat issue list.
+
+    Errors block submission.
+    """
     fields, issues = {}, []
     for key, name in REQUIRED.items():
         value = po.get(key)
@@ -160,6 +178,26 @@ def validate_po(po: dict, catalog: list[dict], existing_orders: list[dict] | Non
                        "message": "Currency not stated; defaulting to USD"})
     else:
         fields["currency"] = {"value": po["currency"], "state": "ok", "message": None}
+
+    fields["buyer_email"] = {"value": po.get("buyer_email"), "state": "ok", "message": None}
+
+    for key, meta_field in fields.items():
+        state = meta_field["state"]
+        if state in ("missing", "invalid"):
+            conf = {"score": 0.0, "tier": "low", "source": "validation", "reason": meta_field["message"] or "Missing or invalid"}
+        elif key == "currency" and state == "warning":
+            conf = {"score": 0.5, "tier": "low", "source": "default", "reason": "Defaulted to USD"}
+        elif key == "buyer_email" and not po.get("buyer_email"):
+            conf = {"score": 0.0, "tier": "low", "source": "missing", "reason": "Optional — not stated"}
+        elif field_confidence and key in field_confidence and field_confidence[key].get("score", 0) > 0:
+            raw_conf = dict(field_confidence[key])
+            score = round(max(0.0, min(1.0, float(raw_conf["score"]))), 2)
+            raw_conf["score"] = score
+            raw_conf["tier"] = confidence_tier(score)
+            conf = raw_conf
+        else:
+            conf = {"score": 1.0, "tier": "high", "source": "verified", "reason": "Verified by staff"}
+        meta_field["confidence"] = conf
 
     if po.get("po_number") and any(
         (o.get("order_number") or "").upper() == po["po_number"].upper()
@@ -194,7 +232,25 @@ def validate_po(po: dict, catalog: list[dict], existing_orders: list[dict] | Non
         for p in problems:
             issues.append({**p, "field": "lines", "line": n,
                            "message": f"Line {n + 1} ({line['sku'] or 'no SKU'}): {p['message']}"})
-        checked.append({**line, "match": match, "problems": problems})
+        base = float(match.get("confidence") or 0.0)
+        if line["quantity"] is None or line["quantity"] <= 0:
+            base *= 0.7
+        if line["unit_price"] is None or line["unit_price"] < 0:
+            base *= 0.7
+        line_score = round(max(0.0, min(1.0, base)), 2)
+        checked.append({
+            **line,
+            "match": match,
+            "problems": problems,
+            "confidence": {"score": line_score, "tier": confidence_tier(line_score)},
+        })
+
+    header_score = round(sum(fields[k]["confidence"]["score"] for k in REQUIRED) / len(REQUIRED), 2)
+    lines_score = round(sum(l["confidence"]["score"] for l in checked) / len(checked), 2) if checked else 0.0
+    parser_score = METHOD_CONFIDENCE.get(method, 0.85)
+    overall = round(0.45 * header_score + 0.45 * lines_score + 0.10 * parser_score, 2)
+    req_ok = sum(1 for k in REQUIRED if fields[k]["state"] == "ok")
+    exact_skus = sum(1 for l in checked if l["match"]["status"] == "exact")
 
     errors = [i for i in issues if i["level"] == "error"]
     return {
@@ -205,9 +261,17 @@ def validate_po(po: dict, catalog: list[dict], existing_orders: list[dict] | Non
         "issues": issues,
         "status": "ready" if not errors else "needs_attention",
         "can_submit": not errors,
+        "confidence": {
+            "overall": overall,
+            "tier": confidence_tier(overall),
+            "header_score": header_score,
+            "lines_score": lines_score,
+            "parser_score": parser_score,
+            "breakdown": f"{req_ok}/{len(REQUIRED)} required fields · {exact_skus}/{len(checked)} exact SKUs · {method} parser",
+        },
         "summary": {
             "lines": len(lines),
-            "exact": sum(1 for l in checked if l["match"]["status"] == "exact"),
+            "exact": exact_skus,
             "sku_flags": sum(1 for l in checked if l["match"]["status"] != "exact"),
             "errors": len(errors),
             "warnings": len(issues) - len(errors),
