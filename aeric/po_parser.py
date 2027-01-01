@@ -9,6 +9,7 @@ Owner: Aeric (6a Part 1). Rules first, AI only when the rules come up short:
    and the response says why, so the user knows to fill the gaps by hand.
 """
 import csv
+from html.parser import HTMLParser
 import io
 import re
 from datetime import datetime
@@ -19,7 +20,93 @@ from app.ai import llm
 from app.ai.extractor import pdf_text
 
 HEADER_FIELDS = ("po_number", "buyer", "port", "order_date", "delivery_date")
+ALL_HEADER_FIELDS = ("po_number", "buyer", "buyer_email", "port", "order_date", "delivery_date", "currency")
 PLACEHOLDERS = {"", "-", "--", "n/a", "na", "tbc", "tba", "tbd", "none", "null", "?", "pending"}
+
+CONFIDENCE_BY_SOURCE = {
+    "csv": (0.98, "CSV column match"),
+    "label": (0.98, "Explicit label match"),
+    "email_header": (0.95, "Captured from email sender"),
+    "ai": (0.84, "Extracted by AI parser"),
+    "inferred": (0.78, "Inferred from free text"),
+    "ocr": (0.76, "Read via local OCR"),
+    "missing": (0.0, "Not found in source"),
+}
+
+
+def make_field_confidence(source: str) -> dict:
+    score, reason = CONFIDENCE_BY_SOURCE.get(source, CONFIDENCE_BY_SOURCE["missing"])
+    tier = "high" if score >= 0.85 else ("medium" if score >= 0.60 else "low")
+    return {"score": score, "tier": tier, "source": source, "reason": reason}
+
+
+class _HTMLTextExtractor(HTMLParser):
+    _SKIP_TAGS = {"script", "style", "head"}
+    _BLOCK_TAGS = {"br", "p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"}
+    _CELL_TAGS = {"td", "th"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: list[str] = []
+        self._skip_depth = 0
+        self._in_row = False
+        self._row_cells = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        tag = tag.lower()
+        if tag in self._SKIP_TAGS:
+            self._skip_depth += 1
+            return
+        if self._skip_depth:
+            return
+        if tag == "tr":
+            self._in_row = True
+            self._row_cells = 0
+            self._parts.append("\n")
+        elif tag in self._CELL_TAGS:
+            if self._in_row and self._row_cells > 0:
+                self._parts.append(" | ")
+            self._row_cells += 1
+        elif tag in self._BLOCK_TAGS:
+            self._parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in self._SKIP_TAGS and self._skip_depth > 0:
+            self._skip_depth -= 1
+            return
+        if self._skip_depth:
+            return
+        if tag == "tr":
+            self._in_row = False
+            self._row_cells = 0
+            self._parts.append("\n")
+        elif tag in self._BLOCK_TAGS:
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth:
+            self._parts.append(data)
+
+    def get_text(self) -> str:
+        raw = "".join(self._parts)
+        lines = []
+        for line in raw.splitlines():
+            collapsed = re.sub(r"[ \t\r\f\v]+", " ", line).strip()
+            collapsed = re.sub(r"\s*\|\s*", " | ", collapsed).strip(" |")
+            if collapsed:
+                lines.append(collapsed)
+        return "\n".join(lines)
+
+
+def strip_html(raw: str) -> str:
+    """Convert HTML email bodies to clean text, keeping table rows pipe-separated."""
+    if not raw or not re.search(r"<[a-zA-Z!/]", raw):
+        return raw or ""
+    parser = _HTMLTextExtractor()
+    parser.feed(raw)
+    parser.close()
+    return parser.get_text()
 
 LABELS = {
     "po_number": r"(?:customer\s*)?(?:p\.?\s?o\.?|purchase\s*order)\s*(?:no\.?|number|num|ref(?:erence)?|#)?",
@@ -138,9 +225,10 @@ def _row_to_line(cells: list[str]) -> dict | None:
     return _line(cells[0].upper(), " ".join(words) or None, qty, price, amount)
 
 
-def parse_text(text: str) -> dict:
+def _parse_text_with_sources(text: str) -> tuple[dict, dict[str, str]]:
     """'Label: value' headers plus table rows (pipe/tab/whitespace) or loose 'qty x SKU @ price' mentions."""
     po = empty_po()
+    sources: dict[str, str] = {}
     rows = [ln.rstrip() for ln in text.splitlines()]
     for row in rows:
         m = LABEL_LINE.match(row)
@@ -148,10 +236,13 @@ def parse_text(text: str) -> dict:
             continue
         key = _which_label(m.group("label"))
         if key and po.get(key) is None:
-            po[key] = clean(m.group("value"))
+            val = clean(m.group("value"))
             if key == "buyer_email":
                 found = EMAIL.search(m.group("value"))
-                po[key] = found.group(0) if found else None
+                val = found.group(0) if found else None
+            po[key] = val
+            if val is not None:
+                sources[key] = "label"
 
     for row in rows:
         stripped = row.strip()
@@ -172,14 +263,26 @@ def parse_text(text: str) -> dict:
 
     if not po["buyer_email"]:
         found = EMAIL.search(text)
-        po["buyer_email"] = found.group(0) if found else None
+        if found:
+            po["buyer_email"] = found.group(0)
+            sources["buyer_email"] = "inferred"
     if not po["currency"]:
         found = CURRENCY.search(text)
-        po["currency"] = found.group(1) if found else None
+        if found:
+            po["currency"] = found.group(1)
+            sources["currency"] = "inferred"
     if not po["buyer"]:
         first = next((r.strip() for r in rows if r.strip() and not LABEL_LINE.match(r) and not _split_row(r.strip())), None)
         if first and len(first) <= 80 and not re.match(r"^(hi|hello|dear)\b", first, re.IGNORECASE):
             po["buyer"] = re.split(r"\s+[—–-]\s+", first)[0].strip()
+            if po["buyer"]:
+                sources["buyer"] = "inferred"
+    return po, sources
+
+
+def parse_text(text: str) -> dict:
+    """'Label: value' headers plus table rows (pipe/tab/whitespace) or loose 'qty x SKU @ price' mentions."""
+    po, _ = _parse_text_with_sources(text)
     return po
 
 
@@ -188,18 +291,22 @@ def looks_like_csv(text: str) -> bool:
     return head.count(",") >= 4 and "sku" in head and not _split_row(head.splitlines()[0])
 
 
-def parse_csv(text: str) -> dict:
+def _parse_csv_with_sources(text: str) -> tuple[dict, dict[str, str]]:
     """Metadata rows ('PO Number,PB-1') followed by a table whose header row contains 'sku'."""
     po = empty_po()
+    sources: dict[str, str] = {}
     rows = list(csv.reader(io.StringIO(text.strip())))
     header_idx = next((i for i, r in enumerate(rows) if any(c.strip().lower() in ("sku", "item code", "item no") for c in r)), None)
     for r in rows[: header_idx if header_idx is not None else len(rows)]:
         if len(r) >= 2:
             key = _which_label(r[0])
             if key:
-                po[key] = clean(r[1])
+                val = clean(r[1])
+                po[key] = val
+                if val is not None:
+                    sources[key] = "csv"
     if header_idx is None:
-        return po
+        return po, sources
     cols = [c.strip().lower() for c in rows[header_idx]]
 
     def col(*names):
@@ -215,6 +322,12 @@ def parse_csv(text: str) -> dict:
         if not (get(i_sku) or get(i_desc)):
             continue
         po["lines"].append(_line((get(i_sku) or "").upper() or None, get(i_desc), get(i_qty), get(i_price), get(i_amt)))
+    return po, sources
+
+
+def parse_csv(text: str) -> dict:
+    """Metadata rows ('PO Number,PB-1') followed by a table whose header row contains 'sku'."""
+    po, _ = _parse_csv_with_sources(text)
     return po
 
 
@@ -255,6 +368,8 @@ def _try_ocr_image(content: bytes) -> str | None:
         return None
     if os.getenv("TESSERACT_CMD"):
         pytesseract.pytesseract.tesseract_cmd = os.environ["TESSERACT_CMD"]
+    elif os.path.exists(r"C:\Program Files\Tesseract-OCR\tesseract.exe"):
+        pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
     try:
         img = ImageOps.grayscale(Image.open(io.BytesIO(content)).convert("RGB"))
         if img.width < 1000:
@@ -280,14 +395,17 @@ def parse_po(filename: str, content: bytes | None = None, text: str | None = Non
             ocr_used = bool(text_in and text_in.strip())
 
     po = empty_po()
+    sources: dict[str, str] = {}
     input_kind = method
     if text_in and text_in.strip():
         if looks_like_csv(text_in):
-            po = parse_csv(text_in)
+            po, sources = _parse_csv_with_sources(text_in)
             if method != "image":
                 input_kind = "csv"
         else:
-            po = parse_text(text_in)
+            po, sources = _parse_text_with_sources(text_in)
+        if ocr_used:
+            sources = {k: "ocr" for k in sources}
     rules_found = bool(po["lines"]) or any(po.get(k) for k in HEADER_FIELDS)
 
     meta = {"method": "ocr" if ocr_used else "rules", "input": input_kind, "ai_used": False, "tokens": 0, "note": None}
@@ -302,8 +420,9 @@ def parse_po(filename: str, content: bytes | None = None, text: str | None = Non
                     if key == "lines":
                         if not po["lines"]:
                             po["lines"] = value
-                    elif not po.get(key):
+                    elif not po.get(key) and value is not None:
                         po[key] = value
+                        sources[key] = "ai"
                 meta.update(method="hybrid" if (rules_found or ocr_used) else "ai", ai_used=True,
                             tokens=read["tokens"] or max(1, len(text_in or "") // 4 + 400))
             except Exception as exc:  # network, auth, quota: keep the rules/OCR result
@@ -320,6 +439,10 @@ def parse_po(filename: str, content: bytes | None = None, text: str | None = Non
         po[key] = clean(po.get(key))
     if po["currency"]:
         po["currency"] = po["currency"].upper()[:3]
+    meta["field_confidence"] = {
+        key: make_field_confidence(sources.get(key, "missing") if po.get(key) else "missing")
+        for key in ALL_HEADER_FIELDS
+    }
     meta["confidence"] = _score(po)
     return po, meta
 
